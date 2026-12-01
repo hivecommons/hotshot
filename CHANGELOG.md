@@ -4,6 +4,8 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-01
+
 ### Changed
 
 - CI: the Swift, Pester and shell coverage gates now also fail when a floor lags the measured figure by more than 5 points, telling the author to raise the floor in the same PR; the Pester floor for `windows/HotshotCapture.psm1` rises from 88% to 90% (#348).
@@ -59,6 +61,7 @@ First tagged release. Full auto-generated notes are on the [GitHub Release](http
 - Hermetic Linux and Windows test suites and extracted `HotshotCore` helpers for shared macOS decision logic.
 - Runbooks for injection failures, release rollback and postmortems.
 
-[Unreleased]: https://github.com/hivecommons/hotshot/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hivecommons/hotshot/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/hivecommons/hotshot/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/hivecommons/hotshot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hivecommons/hotshot/releases/tag/v0.1.0

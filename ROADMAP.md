@@ -12,7 +12,7 @@ the macOS app, Linux script, and Windows helper.
 - Clipboard enrichment with image data, file URLs, and shell-escaped text paths.
 - Isolated Linux and Windows tests (with external tools replaced by test doubles) plus extracted `HotshotCore` helpers for
   shared macOS decision logic.
-- Tagged releases (v0.1.0, v0.2.0) and a Homebrew install path via the
+- Tagged releases (v0.1.0, v0.2.0, v0.2.1) and a Homebrew install path via the
   `hivecommons/homebrew-hive` tap (`brew install hivecommons/hive/hotshot`).
 
 ## Near term

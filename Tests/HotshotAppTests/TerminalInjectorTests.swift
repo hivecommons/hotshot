@@ -122,6 +122,15 @@ final class TerminalInjectorTests: XCTestCase {
         XCTAssertEqual(makeInjector().commands(onTTY: "ttys-does-not-exist"), [])
     }
 
+    func testCommandsWarnsWhenPSCannotBeLaunched() {
+        let commands = makeInjector().commands(
+            onTTY: "ttys003", psPath: "/nonexistent/hotshot-test/ps")
+
+        XCTAssertEqual(commands, [])
+        XCTAssertEqual(eventNames, ["cli.detection_unavailable"])
+        XCTAssertEqual(events.first?.severity, .warn)
+    }
+
     func testShowNotificationIsANoOpWhenDisabled() {
         makeInjector(notificationsEnabled: false).showNotification(title: "t", body: "b")
         XCTAssertEqual(events.map { $0.event }, [])

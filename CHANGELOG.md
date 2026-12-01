@@ -4,6 +4,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS: when `/bin/ps` cannot be launched during CLI detection, hotshot now logs `WARN cli.detection_unavailable` (the Linux event name) instead of falling back to the bracketed format silently behind a normal-looking `terminal.cli_detected` line (#388).
+
 ## [0.2.1] - 2026-12-01
 
 ### Changed

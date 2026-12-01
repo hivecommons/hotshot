@@ -92,9 +92,10 @@ public final class TerminalInjector {
     }
 
     /// List the commands of processes attached to a tty (e.g. "ttys003").
-    func commands(onTTY tty: String) -> [String] {
+    /// `psPath` exists so tests can make the launch fail.
+    func commands(onTTY tty: String, psPath: String = "/bin/ps") -> [String] {
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/ps")
+        task.executableURL = URL(fileURLWithPath: psPath)
         task.arguments = ["-t", tty, "-o", "command="]
         let pipe = Pipe()
         task.standardOutput = pipe
@@ -108,6 +109,9 @@ public final class TerminalInjector {
             guard let out = String(data: data, encoding: .utf8) else { return [] }
             return parsePSOutput(out)
         } catch {
+            // Without this the fallback reads as a real detection
+            // (`terminal.cli_detected: cli=claude`); Linux logs the same event.
+            diagnostic("cli.detection_unavailable", .warn, nil, nil, "\(error)")
             return []
         }
     }

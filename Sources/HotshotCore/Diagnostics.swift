@@ -92,6 +92,9 @@ public enum DiagnosticEvent: String, CaseIterable {
 
     case terminalTTYUnknown = "terminal.tty_unknown"
     case terminalCLIDetected = "terminal.cli_detected"
+    /// `ps` could not be launched to list the target tty's processes, so CLI
+    /// detection fell back to the bracketed default. Same name as the Linux event.
+    case cliDetectionUnavailable = "cli.detection_unavailable"
 
     case injectionCtrlV = "injection.ctrl_v"
     case injectionITerm2 = "injection.iterm2"

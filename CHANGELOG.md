@@ -6,6 +6,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Fixed
 
+- macOS: watch mode now reattaches when the screenshot folder is deleted, renamed or recreated at the same path, instead of silently ignoring new screenshots until auto-watch is toggled or the app relaunched (#391).
 - macOS: when `/bin/ps` cannot be launched during CLI detection, hotshot now logs `WARN cli.detection_unavailable` (the Linux event name) instead of falling back to the bracketed format silently behind a normal-looking `terminal.cli_detected` line (#388).
 
 ## [0.2.1] - 2026-12-01

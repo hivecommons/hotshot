@@ -19,6 +19,8 @@ public final class ScreenshotWatcher {
     /// not watching. `screenshotDirectory` can change underneath a running
     /// watch (e.g. the macOS location default), so the diff must not re-read it.
     private var watchedDirectory: String?
+    /// Descriptor owned by `source`; compare its identity with the path on reconcile.
+    private var watchedFD: Int32?
     /// Whether the caller wants a watch (set by the public `start()`, cleared
     /// by the public `stop()`), tracked apart from the live fd so a `start()`
     /// that failed to open the folder is retried by `reconcileDirectory()`.
@@ -76,17 +78,14 @@ public final class ScreenshotWatcher {
 
         source.resume()
         self.source = source
+        watchedFD = fd
         watchedDirectory = dir
         diagnostic("watcher.started", .info, dir, nil)
     }
 
-    /// Re-binds the watch when the folder closure now names a different
-    /// folder than the one the live fd is bound to; no-op when watching was
-    /// never requested (or has been stopped). When watching is wanted but no
-    /// watch is live (the last `start()` could not open the folder), it
-    /// retries `start()`. The new folder is probed before the live watch is
-    /// torn down, so a folder that cannot be opened leaves the existing watch
-    /// in place (`watcher.open_failed` names the folder that was refused).
+    /// Re-binds when the configured path or the directory at that path changes.
+    /// A failed probe leaves the existing watch in place; a failed start is
+    /// retried on the next reconcile while watching is wanted.
     public func reconcileDirectory() {
         guard wantsWatch else { return }
         guard source != nil else {
@@ -94,7 +93,14 @@ public final class ScreenshotWatcher {
             return
         }
         let dir = directory
-        guard dir != watchedDirectory else { return }
+        if dir == watchedDirectory, let fd = watchedFD {
+            var watched = stat()
+            var current = stat()
+            if fstat(fd, &watched) == 0, stat(dir, &current) == 0,
+                watched.st_dev == current.st_dev, watched.st_ino == current.st_ino {
+                return
+            }
+        }
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let probe = open(dir, O_EVTONLY)
         guard probe >= 0 else {
@@ -119,6 +125,7 @@ public final class ScreenshotWatcher {
         source?.cancel()
         source = nil
         watchedDirectory = nil
+        watchedFD = nil
         NSLog(diagnosticLine(event: DiagnosticEvent.watcherStopped.rawValue))
     }
 

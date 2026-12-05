@@ -479,6 +479,62 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(events.filter { $0.event == "watcher.started" }.count, 1)
     }
 
+    func testReconcileReattachesAfterDirectoryIsRecreated() throws {
+        let watcher = makeWatcher()
+        let fired = expectation(description: "recreated folder receives filesystem events")
+        var injected: [String] = []
+        watcher.onNewScreenshot = {
+            injected.append($0)
+            fired.fulfill()
+        }
+        watcher.start()
+        defer { watcher.stop() }
+
+        try FileManager.default.removeItem(atPath: directory)
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try writeFile("existing.png")
+        watcher.reconcileDirectory()
+        XCTAssertEqual(events.filter { $0.event == "watcher.started" }.count, 2)
+
+        let fresh = try writeFile("fresh.png")
+        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        XCTAssertEqual(injected, [fresh], "the new baseline excludes existing files")
+    }
+
+    func testReconcileReattachesAfterDirectoryIsRenamed() throws {
+        let watcher = makeWatcher()
+        let renamed = directory + "-renamed"
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: renamed) }
+        let fired = expectation(description: "replacement folder receives filesystem events")
+        var injected: [String] = []
+        watcher.onNewScreenshot = {
+            injected.append($0)
+            fired.fulfill()
+        }
+        watcher.start()
+        defer { watcher.stop() }
+
+        try FileManager.default.moveItem(atPath: directory, toPath: renamed)
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        watcher.reconcileDirectory()
+        try writeFile("old.png", in: renamed)
+        let fresh = try writeFile("fresh.png")
+        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        XCTAssertEqual(injected, [fresh])
+        XCTAssertEqual(events.filter { $0.event == "watcher.started" }.count, 2)
+    }
+
+    func testReconcileRecreatesMissingDirectory() throws {
+        let watcher = makeWatcher()
+        watcher.start()
+        defer { watcher.stop() }
+
+        try FileManager.default.removeItem(atPath: directory)
+        watcher.reconcileDirectory()
+        XCTAssertEqual(events.filter { $0.event == "watcher.started" }.count, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory))
+    }
+
     func testReconcileKeepsOldWatchWhenNewFolderCannotBeOpened() throws {
         let dirA = directory!
         // A regular file as the parent makes the new path unopenable (ENOTDIR).

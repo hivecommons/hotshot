@@ -1,7 +1,7 @@
 name: Greetings
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened]
   issues:
     types: [opened, reopened]
@@ -13,4 +13,6 @@ permissions:
 
 jobs:
   greet:
+    # Fork PR tokens are read-only, so only greet issues and same-repo PRs.
+    if: github.event_name == 'issues' || github.event.pull_request.head.repo.full_name == github.repository
     uses: hivecommons/infra/.github/workflows/reusable-greetings.yml@1416d68a1fd5bd475b96c8ddfcffc8539bfa6b08  # hivecommons/infra main pinned 2026-09-24

@@ -21,6 +21,13 @@ extension MenuModel {
         return menuItem
     }
 
+    /// Re-title the "Save to" item of an already built menu. The macOS
+    /// screenshot location can change while the app runs, which does not
+    /// rebuild the menu. No-op when the menu has no such item.
+    public static func refreshSaveToItem(in menu: NSMenu, screenshotDir: String, isOverridden: Bool) {
+        menu.item(withTag: saveToItemTag)?.title = saveToTitle(screenshotDir, isOverridden: isOverridden)
+    }
+
     /// Build an `NSMenu` holding one `makeMenuItem` per item, in order.
     public static func makeMenu(items: [Item]) -> NSMenu {
         let menu = NSMenu()

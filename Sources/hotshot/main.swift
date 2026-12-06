@@ -246,6 +246,8 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         screenshotWatcher.reconcileDirectory()
+        MenuModel.refreshSaveToItem(
+            in: menu, screenshotDir: screenshotDir, isOverridden: screenshotDirIsOverridden)
         targetTracker.menuWillOpen { self.seedTargetFromRunningApps(logPrefix: "menuWillOpen") }
     }
 

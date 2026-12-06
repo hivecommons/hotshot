@@ -70,7 +70,7 @@ final class MenuModelTests: XCTestCase {
         XCTAssertEqual(dir.title, "Save to: /Users/me/Shots (custom)")
         XCTAssertFalse(dir.isEnabled)
         XCTAssertNil(dir.action)
-        XCTAssertEqual(dir.tag, 0)
+        XCTAssertEqual(dir.tag, MenuModel.saveToItemTag)
     }
 
     func testDefaultFolderItemAppearsOnlyWhileOverridden() {

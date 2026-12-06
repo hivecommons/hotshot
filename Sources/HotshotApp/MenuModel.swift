@@ -137,6 +137,10 @@ public enum MenuModel {
     /// terminal changes.
     public static let targetItemTag = 100
 
+    /// Tag of the "Save to: …" item, used to find it again when the
+    /// screenshot folder changes without a menu rebuild.
+    public static let saveToItemTag = 101
+
     /// Title of the target item before any target label refresh.
     public static let initialTargetTitle = "Target: none"
 
@@ -180,8 +184,8 @@ public enum MenuModel {
         [
             Item(title: initialTargetTitle, action: nil, tag: targetItemTag),
             Item(
-                title: "Save to: \(screenshotDir) (\(screenshotDirIsOverridden ? "custom" : "macOS default"))",
-                action: nil, isEnabled: false),
+                title: saveToTitle(screenshotDir, isOverridden: screenshotDirIsOverridden),
+                action: nil, isEnabled: false, tag: saveToItemTag),
             .separator,
             Item(
                 title: "Auto-focus terminal after paste", action: .toggleAutoFocus,
@@ -208,6 +212,11 @@ public enum MenuModel {
             .separator,
             Item(title: "Quit Hotshot", action: .quit, keyEquivalent: "q"),
         ]
+    }
+
+    /// Title of the "Save to" item for a screenshot folder.
+    public static func saveToTitle(_ dir: String, isOverridden: Bool) -> String {
+        "Save to: \(dir) (\(isOverridden ? "custom" : "macOS default"))"
     }
 
     /// Title of the target item for a tracked terminal name.

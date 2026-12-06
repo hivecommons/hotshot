@@ -33,6 +33,20 @@ final class MenuBuilderTests: XCTestCase {
         }
     }
 
+    func testRefreshSaveToItemShowsTheCurrentFolder() {
+        let built = menu()
+        MenuModel.refreshSaveToItem(in: built, screenshotDir: "/Users/me/Shots", isOverridden: false)
+        XCTAssertEqual(
+            built.item(withTag: MenuModel.saveToItemTag)?.title,
+            "Save to: /Users/me/Shots (macOS default)")
+    }
+
+    func testRefreshSaveToItemIgnoresMenuWithoutTheItem() {
+        let empty = NSMenu()
+        MenuModel.refreshSaveToItem(in: empty, screenshotDir: "/Users/me/Shots", isOverridden: true)
+        XCTAssertEqual(empty.items.count, 0)
+    }
+
     func testSeparatorBecomesSeparatorItem() {
         XCTAssertTrue(MenuModel.makeMenuItem(.separator).isSeparatorItem)
     }

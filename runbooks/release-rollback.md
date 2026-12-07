@@ -20,15 +20,25 @@ hotshot is built from source on each machine (`swift build -c release`, or `scri
 3. Reinstall it, matching how it was installed originally:
    - Binary: `sudo cp .build/release/hotshot /usr/local/bin/`
    - App bundle: `scripts/bundle.sh --install` (stops any running instance, replaces `/Applications/Hotshot.app`, relaunches)
-   - Linux / Windows: re-run `linux/install.sh` or `windows/install.ps1` from the good checkout.
+   - Linux: re-run `linux/install.sh` from the good checkout, with the same `--prefix` (and `--gnome-hotkey`) used originally. Without `--prefix` it installs to `~/.local/bin`, so a build installed elsewhere stays in place and may still be first on `PATH`.
+   - Windows: re-run `windows/install.ps1` from the good checkout; it overwrites the scripts in `%LOCALAPPDATA%\Hotshot`.
    - Homebrew (`brew install hivecommons/hive/hotshot`): the tap formula builds only the current tagged release from source, so `brew uninstall hotshot` and install the previous tag from a source checkout as above until the tap is fixed.
 4. Quit and relaunch hotshot so the old process is not still running.
 
 ## Verify
 
+macOS:
+
 1. Relaunch with `HOTSHOT_VERBOSE_LOGGING=1` and confirm `app.launched`, then `watcher.started`.
 2. Confirm the installed app reports the expected release: `CFBundleShortVersionString` in `Hotshot.app/Contents/Info.plist` is derived by `scripts/bundle.sh` from the git tag (`v0.1.0` gives `0.1.0`), and `CFBundleVersion` is the full `git describe` string.
 3. Take a screenshot with the target terminal focused. The `watcher.new_screenshot` (or `pasteboard.loaded`) event appears with no error after it, and the path or image lands in the terminal.
+
+Linux and Windows (`hotshot-capture` runs once per hotkey press and logs only warnings, so there is no launch event to wait for):
+
+1. Confirm the installed script is the one from the good checkout:
+   - Linux: `cmp "$(command -v hotshot-capture)" linux/hotshot-capture.sh` prints nothing. If `command -v` names a different directory than the one you reinstalled to, remove the stale copy.
+   - Windows: `Compare-Object (Get-Content $env:LOCALAPPDATA\Hotshot\hotshot-capture.ps1) (Get-Content windows\hotshot-capture.ps1)` and the same for `HotshotCapture.psm1` print nothing.
+2. Run a capture with `HOTSHOT_VERBOSE_LOGGING=1` set and the target terminal focused. No `hotshot [WARN]` line is printed (`stderr` on Linux, the warning stream on Windows), and the path lands in the terminal. Match any warning against [injection-failure.md](injection-failure.md).
 
 ## Fix forward
 

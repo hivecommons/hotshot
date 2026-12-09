@@ -6,6 +6,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Fixed
 
+- macOS: a screenshot folder override stored with a leading `~` (e.g. `defaults write` with `~/Shots`) is now expanded once where it is read, so the folder created at launch is the real one instead of a literal `~` directory relative to the working directory (#399).
 - macOS: the menu's `Save to:` line is now refreshed each time the menu opens, so after the macOS screenshot location changes it no longer names the old folder while hotshot saves to and watches the new one.
 - macOS: watch mode now reattaches when the screenshot folder is deleted, renamed or recreated at the same path, instead of silently ignoring new screenshots until auto-watch is toggled or the app relaunched (#391).
 - macOS: when `/bin/ps` cannot be launched during CLI detection, hotshot now logs `WARN cli.detection_unavailable` (the Linux event name) instead of falling back to the bracketed format silently behind a normal-looking `terminal.cli_detected` line (#388).

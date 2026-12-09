@@ -17,6 +17,14 @@ public func normalizedMacOSScreenshotLocation(_ path: String?) -> String? {
     return (path as NSString).expandingTildeInPath
 }
 
+/// The folder hotshot saves to and watches: the user's override, trimmed and
+/// with `~` expanded, or `fallback()` (the macOS screenshot location) when the
+/// override is unset or blank. Normalizing here means every consumer gets an
+/// absolute path instead of each re-expanding a stored `~`.
+public func resolvedScreenshotDirectory(override: String?, fallback: () -> String) -> String {
+    normalizedMacOSScreenshotLocation(override) ?? fallback()
+}
+
 public func screenshotPickerDirectoryURL(_ path: String) -> URL {
     URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
 }

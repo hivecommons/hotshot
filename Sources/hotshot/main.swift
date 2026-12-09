@@ -118,7 +118,11 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     var screenshotDir: String {
-        get { UserDefaults.standard.string(forKey: PREF_SCREENSHOT_DIR) ?? macOSScreenshotLocation() }
+        get {
+            resolvedScreenshotDirectory(
+                override: UserDefaults.standard.string(forKey: PREF_SCREENSHOT_DIR),
+                fallback: macOSScreenshotLocation)
+        }
         set { UserDefaults.standard.set(newValue, forKey: PREF_SCREENSHOT_DIR) }
     }
 

@@ -405,6 +405,23 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(normalizedMacOSScreenshotLocation("/Users/example/Desktop\n"), "/Users/example/Desktop")
     }
 
+    func testResolvedScreenshotDirectoryExpandsTildeOverride() {
+        let dir = resolvedScreenshotDirectory(override: "~/Shots") {
+            XCTFail("fallback must not be used for a non-empty override")
+            return "/fallback"
+        }
+        XCTAssertEqual(dir, NSHomeDirectory() + "/Shots")
+        XCTAssertFalse(dir.hasPrefix("~"))
+        XCTAssertTrue(dir.hasPrefix("/"))
+        XCTAssertEqual(resolvedScreenshotDirectory(override: " /abs/x\n") { "/fallback" }, "/abs/x")
+    }
+
+    func testResolvedScreenshotDirectoryFallsBackForMissingOrBlankOverride() {
+        XCTAssertEqual(resolvedScreenshotDirectory(override: nil) { "/fallback" }, "/fallback")
+        XCTAssertEqual(resolvedScreenshotDirectory(override: "") { "/fallback" }, "/fallback")
+        XCTAssertEqual(resolvedScreenshotDirectory(override: " \n\t") { "/fallback" }, "/fallback")
+    }
+
     func testMacOSScreenshotLocationReturnsNormalizedAbsolutePath() {
         // Exercises the real CFPreferences lookup of `com.apple.screencapture`
         // key `location`. Whether or not the key is set on this machine, the result

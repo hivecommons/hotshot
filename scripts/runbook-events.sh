@@ -9,7 +9,15 @@
 # windows/hotshot-capture.ps1 without touching the runbook is the drift this
 # guard catches.
 #
-# Prints one `ok`/`MISSING` line per event and exits 1 if any are missing.
+# The Linux and Windows capture scripts also stop on fatal errors with a plain
+# `hotshot: <message>` line (`die` / `Fail`) and no event, so each of those
+# messages must be quoted in a runbook too: a responder who sees one would
+# otherwise find nothing to match it against. Only the fixed text before the
+# first interpolation (`$...`) or the first spaced em dash is required, so a
+# runbook can name a message without the redacted path or its install hint.
+#
+# Prints one `ok`/`MISSING` line per event and per fatal message and exits 1
+# if any are missing.
 #
 # Usage: bash scripts/runbook-events.sh [RUNBOOK_DIR SOURCE_DIR...]
 #   (defaults: runbooks Sources linux windows, relative to the repo root)
@@ -84,5 +92,26 @@ while IFS= read -r event; do
         status=1
     fi
 done <<<"$events"
+
+# Fatal messages of the capture scripts: `die "..."` in bash, `Fail '...'` or
+# `Fail "..."` in PowerShell. Test directories are excluded as above. The em
+# dash is spelled as UTF-8 bytes so the match does not depend on the locale.
+em_dash=$'\xe2\x80\x94'
+fatal_messages() {
+    {
+        grep -rhoE '(^|[^[:alnum:]_])die "[^"]*"' "$@" --include='*capture*.sh' --exclude-dir=Tests --exclude-dir=tests 2>/dev/null
+        grep -rhoE "(^|[^[:alnum:]_])Fail ['\"][^'\"]*['\"]" "$@" --include='*capture*.ps1' --include='*capture*.psm1' --exclude-dir=Tests --exclude-dir=tests 2>/dev/null
+    } | sed -E "s/^.*(die|Fail) ['\"]//; s/['\"]\$//; s/\\$.*//; s/ ${em_dash}.*//; s/[[:space:]]+\$//" | grep -v '^$' | sort -u
+}
+runbook_text="$(cat "$RUNBOOK_DIR"/*.md)"
+while IFS= read -r message; do
+    [ -n "$message" ] || continue
+    if grep -qF -- "$message" <<<"$runbook_text"; then
+        echo "ok      fatal: $message"
+    else
+        echo "MISSING fatal: $message (printed by a capture script, quoted in no runbook)"
+        status=1
+    fi
+done <<<"$(fatal_messages "${SOURCE_DIRS[@]}")"
 
 exit "$status"

@@ -593,9 +593,11 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(events.filter { $0.event == "watcher.open_failed" }.count, 1)
         XCTAssertNil(events.first { $0.event == "watcher.started" })
 
-        // Still unopenable: the retry fails again and stays armed for the next tick.
+        // Still unopenable: the retry fails again and stays armed for the next
+        // tick, without logging the same failure again.
         watcher.reconcileDirectory()
-        XCTAssertEqual(events.filter { $0.event == "watcher.open_failed" }.count, 2)
+        watcher.reconcileDirectory()
+        XCTAssertEqual(events.filter { $0.event == "watcher.open_failed" }.count, 1)
         XCTAssertNil(events.first { $0.event == "watcher.started" })
 
         // The folder becomes openable (the blocking file goes away).
@@ -606,6 +608,56 @@ final class ScreenshotWatcherTests: XCTestCase {
         let fresh = try writeFile("Screenshot 2026-10-15 at 10.00.03.png", in: target)
         wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
         XCTAssertEqual(injected, [fresh])
+    }
+
+    /// The reconcile timer must not log the same open failure every tick while
+    /// the old folder stays watched; a different unopenable folder is reported.
+    func testReconcileReportsAnUnopenableFolderOncePerPath() throws {
+        let dirA = directory!
+        let blocker = try writeFile("not-a-directory", in: dirA)
+        let unopenable = (blocker as NSString).appendingPathComponent("screenshots")
+        let other = (blocker as NSString).appendingPathComponent("other")
+        var current = dirA
+        let watcher = makeWatcher(screenshotDirectory: { current })
+
+        watcher.start()
+        defer { watcher.stop() }
+        current = unopenable
+        watcher.reconcileDirectory()
+        watcher.reconcileDirectory()
+        watcher.reconcileDirectory()
+        XCTAssertEqual(events.filter { $0.event == "watcher.open_failed" }.map(\.path), [unopenable])
+
+        current = other
+        watcher.reconcileDirectory()
+        watcher.reconcileDirectory()
+        XCTAssertEqual(
+            events.filter { $0.event == "watcher.open_failed" }.map(\.path), [unopenable, other])
+    }
+
+    /// After the folder recovers, or the caller stops and starts again, a new
+    /// failure of the same folder is reported again.
+    func testOpenFailureIsReportedAgainAfterRecoveryOrRestart() throws {
+        let blocker = try writeFile("not-a-directory")
+        let target = (blocker as NSString).appendingPathComponent("screenshots")
+        let watcher = makeWatcher(screenshotDirectory: { target })
+        defer { watcher.stop() }
+
+        watcher.start()
+        watcher.stop()
+        watcher.start()
+        XCTAssertEqual(events.filter { $0.event == "watcher.open_failed" }.count, 2)
+
+        try FileManager.default.removeItem(atPath: blocker)
+        watcher.reconcileDirectory()
+        XCTAssertEqual(events.filter { $0.event == "watcher.started" }.map(\.path), [target])
+
+        // The recovered folder's parent goes back to being a regular file.
+        watcher.stop()
+        try FileManager.default.removeItem(atPath: blocker)
+        try writeFile("not-a-directory")
+        watcher.start()
+        XCTAssertEqual(events.filter { $0.event == "watcher.open_failed" }.count, 3)
     }
 
     func testReconcileAfterStopDoesNotRestartTheWatch() {

@@ -316,6 +316,73 @@ assert_eq "tld-collision: exit 1" 1 "$rc"
 assert_contains "tld-collision: names the colliding prefix" "'dev.started' is emitted" "$out"
 
 # ==============================================================================
+# 14. Fatal `die` / `Fail` messages of the capture scripts must be quoted in a
+#     runbook; only the text before an interpolation or a spaced em dash is required
+
+fixture fatal-quoted
+cat >"$RB/a.md" <<'EOF'
+| `app.launched` (info) | started | - |
+| `no capture tool found`, `cannot create screenshot directory <dir>` | x | - |
+| `capture cancelled or timed out (no image appeared on the clipboard)` | x | - |
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/linux/hotshot-capture.sh" <<'EOF'
+die() {
+    echo "hotshot: $*" >&2
+}
+mkdir -p "$D" || die "cannot create screenshot directory $(redact "$D")"
+EOF
+# The real script separates install hints with a spaced em dash (UTF-8 bytes).
+printf 'have grim || die "no capture tool found \xe2\x80\x94 install grim"\n' >>"$SRC/linux/hotshot-capture.sh"
+cat >"$SRC/windows/hotshot-capture.ps1" <<'EOF'
+function Fail([string]$msg) { exit 1 }
+if (-not $img) { Fail 'capture cancelled or timed out (no image appeared on the clipboard)' }
+EOF
+cat >"$SRC/linux/install.sh" <<'EOF'
+die "an install error that no runbook covers"
+EOF
+mkdir -p "$SRC/linux/tests"
+cat >"$SRC/linux/tests/hotshot-capture.test.sh" <<'EOF'
+die "a fixture message"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "fatal quoted: exit 0" 0 "$rc"
+assert_contains "fatal quoted: bash die prefix before the dash hint accepted" "ok      fatal: no capture tool found" "$out"
+assert_contains "fatal quoted: bash die prefix before an interpolation accepted" "ok      fatal: cannot create screenshot directory" "$out"
+assert_contains "fatal quoted: single-quoted PowerShell Fail accepted" "ok      fatal: capture cancelled or timed out (no image appeared on the clipboard)" "$out"
+assert_not_contains "fatal quoted: non-capture scripts are not scanned" "install error" "$out"
+assert_not_contains "fatal quoted: test fixtures are not scanned" "fixture message" "$out"
+assert_eq "fatal quoted: exactly three fatal messages reported" 3 "$(grep -c '^ok      fatal: ' <<<"$out")"
+
+# ==============================================================================
+# 15. A fatal message no runbook quotes fails the check
+
+fixture fatal-missing
+cat >"$RB/a.md" <<'EOF'
+`app.launched` is logged.
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/linux/hotshot-capture.sh" <<'EOF'
+[ -s "$P" ] || die "screenshot file was not created"
+EOF
+cat >"$SRC/windows/hotshot-capture.ps1" <<'EOF'
+    Fail "could not save screenshot in $(Get-RedactedPath -Path $Dir) ($detail)"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "fatal missing: exit 1" 1 "$rc"
+assert_contains "fatal missing: names the bash message" "MISSING fatal: screenshot file was not created" "$out"
+assert_contains "fatal missing: names the PowerShell message without its interpolation" "MISSING fatal: could not save screenshot in (" "$out"
+assert_contains "fatal missing: still reports the emitted event" "ok      app.launched" "$out"
+
+# ==============================================================================
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

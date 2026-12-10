@@ -36,7 +36,19 @@ Diagnostics are stable event names and severities. Set `HOTSHOT_VERBOSE_LOGGING=
 | `cannot determine tty ... defaulting to bracketed format` | CLI detection failed; the path is typed in the bracketed default form. | Informational. If the wrong format is typed, see the platform README for the supported CLIs. |
 | `terminal.tty_unknown` (warn, macOS) | hotshot could not read the target terminal's tty over AppleScript, so it could not detect which CLI is running and typed the path in the bracketed default form. Usually a missing Automation permission, or a terminal that exposes no tty. | Informational. If the wrong format is typed, grant Automation access (System Settings > Privacy & Security > Automation) and relaunch; see the platform README for the supported CLIs. |
 
-If no event is logged at all, hotshot is probably not running: relaunch it and look for `app.launched`.
+On macOS, if no event is logged at all, hotshot is probably not running: relaunch it and look for `app.launched`. Linux and Windows have no `app.launched`: each hotkey press runs the capture script once, and a run that stops early prints a single `hotshot: <message>` line instead of an event. Match it in the next table.
+
+### Capture script stopped with a `hotshot:` message (Linux, Windows)
+
+These lines have no event name and stop the run, so nothing reaches the terminal or the clipboard. On Linux the message is also shown as a desktop notification when `notify-send` is installed. When the script is started from a hotkey, run it once from a terminal to see the message. The folder is shown as `<redacted>` unless `HOTSHOT_VERBOSE_LOGGING=1` is set.
+
+| Message | Meaning | Action |
+|---|---|---|
+| `no graphical session detected (neither WAYLAND_DISPLAY nor DISPLAY is set)` (Linux) | The script was started outside the desktop session (for example from cron, ssh or a service that lacks the session environment). | Bind the hotkey in the desktop environment, or pass `WAYLAND_DISPLAY` / `DISPLAY` through to whatever launches the script. |
+| `no capture tool found`, `region capture on Wayland needs 'slurp'` (Linux) | The capture helper for this session type is not installed. | Install the tool named in the message: `maim` (or `scrot`) on X11, `grim` and `slurp` on Wayland. `--full` skips region selection and does not need `slurp`. |
+| `capture cancelled`, `capture cancelled or maim failed`, `capture cancelled or scrot failed`, `maim failed`, `scrot failed`, `grim failed` (Linux) | Region selection was aborted (Esc), or the capture tool exited with an error. | If it was not cancelled on purpose, run the same tool by hand from a terminal to see its own error. |
+| `capture cancelled or timed out (no image appeared on the clipboard)` (Windows) | The Snipping overlay (`ms-screenclip:`) was dismissed, or no image reached the clipboard within 60 s. | If it was not cancelled on purpose, check that Snipping Tool is installed and that `ms-screenclip:` opens the overlay from Win+R. |
+| `cannot create screenshot directory`, `cannot reserve a screenshot file in`, `screenshot file was not created` (Linux), `could not save screenshot in` (Windows) | The screenshot folder is missing, not a directory, not writable, or the disk is full. On Windows the exception type follows in parentheses. | Rerun with `HOTSHOT_VERBOSE_LOGGING=1` to see the folder (and on Windows the full error), then check it is a writable directory with free space. |
 
 ### Informational events (macOS)
 

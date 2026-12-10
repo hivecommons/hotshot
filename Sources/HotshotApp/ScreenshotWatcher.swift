@@ -25,6 +25,11 @@ public final class ScreenshotWatcher {
     /// by the public `stop()`), tracked apart from the live fd so a `start()`
     /// that failed to open the folder is retried by `reconcileDirectory()`.
     private var wantsWatch = false
+    /// The folder whose open failure was last reported. The reconcile timer
+    /// retries every WATCH_DIRECTORY_RECONCILE_SECONDS, so without this an
+    /// unopenable folder logs the same ERROR every tick for as long as the
+    /// app runs. Cleared when a watch starts or the caller stops watching.
+    private var reportedOpenFailure: String?
 
     /// Called with the full path of a new, injectable screenshot.
     public var onNewScreenshot: ((_ path: String) -> Void)?
@@ -58,7 +63,7 @@ public final class ScreenshotWatcher {
 
         let fd = open(dir, O_EVTONLY)
         guard fd >= 0 else {
-            diagnostic("watcher.open_failed", .error, dir, nil)
+            reportOpenFailure(dir)
             return
         }
 
@@ -80,6 +85,7 @@ public final class ScreenshotWatcher {
         self.source = source
         watchedFD = fd
         watchedDirectory = dir
+        reportedOpenFailure = nil
         diagnostic("watcher.started", .info, dir, nil)
     }
 
@@ -104,7 +110,7 @@ public final class ScreenshotWatcher {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let probe = open(dir, O_EVTONLY)
         guard probe >= 0 else {
-            diagnostic(DiagnosticEvent.watcherOpenFailed.rawValue, .error, dir, nil)
+            reportOpenFailure(dir)
             return
         }
         close(probe)
@@ -114,19 +120,34 @@ public final class ScreenshotWatcher {
 
     public func stop() {
         wantsWatch = false
+        reportedOpenFailure = nil
         teardown()
+    }
+
+    /// Logs `watcher.open_failed` once per folder until a watch starts, so a
+    /// folder that stays unopenable is reported once instead of on every
+    /// reconcile tick. A different folder failing is reported again.
+    private func reportOpenFailure(_ dir: String) {
+        guard dir != reportedOpenFailure else { return }
+        reportedOpenFailure = dir
+        diagnostic(DiagnosticEvent.watcherOpenFailed.rawValue, .error, dir, nil)
     }
 
     /// Drops the live watch and its debounce timer without clearing the
     /// caller's intent to watch (`start()` re-binds through it).
+    /// Logs `watcher.stopped` only when a live watch was dropped, so retrying
+    /// a start that never opened the folder does not log a stop every tick.
     private func teardown() {
+        let wasWatching = source != nil
         debounceTimer?.cancel()
         debounceTimer = nil
         source?.cancel()
         source = nil
         watchedDirectory = nil
         watchedFD = nil
-        NSLog(diagnosticLine(event: DiagnosticEvent.watcherStopped.rawValue))
+        if wasWatching {
+            NSLog(diagnosticLine(event: DiagnosticEvent.watcherStopped.rawValue))
+        }
     }
 
     func handleDirectoryChange() {

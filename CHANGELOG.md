@@ -6,6 +6,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Fixed
 
+- macOS: when the screenshot folder cannot be opened, `ERROR watcher.open_failed` is now logged once per folder instead of every 30 s (with a `watcher.stopped` line each time) for as long as the app runs; `watcher.stopped` is now only logged when a live watch is dropped (#401).
 - macOS: a screenshot folder override stored with a leading `~` (e.g. `defaults write` with `~/Shots`) is now expanded once where it is read, so the folder created at launch is the real one instead of a literal `~` directory relative to the working directory (#399).
 - macOS: the menu's `Save to:` line is now refreshed each time the menu opens, so after the macOS screenshot location changes it no longer names the old folder while hotshot saves to and watches the new one.
 - macOS: watch mode now reattaches when the screenshot folder is deleted, renamed or recreated at the same path, instead of silently ignoring new screenshots until auto-watch is toggled or the app relaunched (#391).

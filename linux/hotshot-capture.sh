@@ -78,19 +78,49 @@ while [ $# -gt 0 ]; do
 done
 
 die() {
-    echo "hotshot: $*" >&2
+    local line="hotshot: $*"
+    echo "$line" >&2
+    log_sink "$line"
     command -v notify-send >/dev/null 2>&1 && notify-send "hotshot" "$*"
     exit 1
 }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Persistent sink for diagnostic lines (issue #414): in the primary launch
+# mode (a global hotkey) the process has no terminal, so stderr is discarded
+# and the only record of why a capture failed is lost. Append the same
+# already-redacted lines to a per-user log under XDG_STATE_HOME so a failed
+# hotkey capture can be triaged after the fact. Size-capped: once the log
+# outgrows HOTSHOT_LOG_MAX bytes (64 KiB by default) it is cut back to its
+# most recent half, starting at a line boundary. Best-effort by design: a
+# logging problem (unwritable state dir, read-only log) never fails a
+# capture, and nothing leaves the machine.
+log_sink() { # $1 = already-redacted diagnostic line
+    local max="${HOTSHOT_LOG_MAX:-65536}" dir path size
+    path="${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log"
+    dir="${path%/*}"
+    mkdir -p "$dir" 2>/dev/null || return 0
+    if [ -f "$path" ]; then
+        size="$(wc -c 2>/dev/null <"$path")" || size=0
+        if [ "$size" -gt "$max" ]; then
+            # tail -n +2 drops the partial line a byte-sliced tail starts
+            # with, so the trimmed log begins at a line boundary.
+            tail -c "$((max / 2))" "$path" 2>/dev/null | tail -n +2 >"$path.tmp" 2>/dev/null &&
+                mv -f "$path.tmp" "$path" 2>/dev/null
+        fi
+    fi
+    printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$1" >>"$path" 2>/dev/null
+}
+
 # Stable event-name diagnostic logger (parity with the macOS app / issue
 # #77): normal diagnostics never include screenshot directory paths,
 # filenames, or clipboard contents. Set HOTSHOT_VERBOSE_LOGGING=1 to include
 # them for local debugging; this stays local-only, no remote/telemetry flow.
 log_event() { # $1 = severity (INFO|WARN|ERROR), $2 = event, $3 = optional detail
-    echo "hotshot [$1] $2${3:+: $3}" >&2
+    local line="hotshot [$1] $2${3:+: $3}"
+    echo "$line" >&2
+    log_sink "$line"
 }
 
 # Redact a value that may reveal the screenshot directory/filename unless

@@ -152,6 +152,57 @@ function Format-HotshotDiagnostic {
     return "hotshot [$Severity] $Event"
 }
 
+# --- Persistent diagnostic sink (issue #414) ----------------------------------
+# Both documented launch modes (Start Menu shortcut, hotshot.ahk) start the
+# capture script with a hidden window, so its stderr is discarded and the only
+# record of why a capture failed is lost. Append the same already-redacted
+# lines to a per-user log so a failed capture can be triaged after the fact.
+# Size-capped: once the log outgrows $MaxBytes it is cut back to its most
+# recent half, starting at a line boundary. Best-effort by design: a logging
+# problem never fails a capture, and nothing leaves the machine.
+
+function Get-HotshotLogPath {
+    [CmdletBinding()]
+    param()
+    # HOTSHOT_LOG_DIR redirects the sink (used by the test suites); the
+    # default is capture.log in the %LOCALAPPDATA%\Hotshot folder the
+    # installer copies the scripts to. install.ps1 resolves that folder the
+    # same way ($env:LOCALAPPDATA, with $HOME as a non-Windows dev fallback).
+    if ($env:HOTSHOT_LOG_DIR) { return (Join-Path $env:HOTSHOT_LOG_DIR 'capture.log') }
+    $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $HOME }
+    return (Join-Path (Join-Path $base 'Hotshot') 'capture.log')
+}
+
+function Write-HotshotLog {
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Appends one diagnostic line to a per-user log; failures are swallowed and never affect the capture.')]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Line,
+        [string]$LogPath = (Get-HotshotLogPath),
+        [int64]$MaxBytes = 65536
+    )
+    try {
+        $dir = Split-Path -Parent $LogPath
+        if (-not (Test-Path -LiteralPath $dir)) { [void][System.IO.Directory]::CreateDirectory($dir) }
+        if (Test-Path -LiteralPath $LogPath) {
+            $item = Get-Item -LiteralPath $LogPath
+            if ($item.Length -gt $MaxBytes) {
+                # Keep the most recent half; start at the next newline so the
+                # trimmed log begins at a line boundary, never mid-line.
+                $text = [System.IO.File]::ReadAllText($LogPath)
+                $keep = $text.Substring([Math]::Max(0, $text.Length - [int]($MaxBytes / 2)))
+                $nl = $keep.IndexOf("`n")
+                if ($nl -ge 0) { $keep = $keep.Substring($nl + 1) }
+                [System.IO.File]::WriteAllText($LogPath, $keep)
+            }
+        }
+        Add-Content -LiteralPath $LogPath -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss'), $Line)
+    } catch {
+        # Swallowed on purpose: diagnostics must never fail a capture.
+    }
+}
+
 # --- Capture orchestration (issue #129) -------------------------------------
 # The [Hotshot.Native] defaults rely on the Add-Type in hotshot-capture.ps1.
 
@@ -262,7 +313,9 @@ function Set-HotshotClipboardDataObject {
     try {
         & $SetDataObject $DataObject
     } catch {
-        Write-Warning "hotshot: could not rewrite the clipboard: $_"
+        $line = "hotshot: could not rewrite the clipboard: $_"
+        Write-Warning $line
+        Write-HotshotLog -Line $line
     }
 }
 
@@ -287,8 +340,10 @@ function Invoke-HotshotInjection {
             ((Test-HotshotShellMetacharacters -Path $ShotPath) -or $ShotPath -match '"')) {
             $refusal = 'injection.shell_metachars_refused'
         }
-        Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event $refusal `
-                -Detail "path=$(Get-RedactedPath -Path $ShotPath -VerboseLogging $verboseLogging)")
+        $line = Format-HotshotDiagnostic -Severity WARN -Event $refusal `
+            -Detail "path=$(Get-RedactedPath -Path $ShotPath -VerboseLogging $verboseLogging)"
+        Write-Warning $line
+        Write-HotshotLog -Line $line
     } elseif ($TerminalHandle -ne [IntPtr]::Zero) {
         $refocused = & $SetForeground $TerminalHandle
         & $Sleep
@@ -297,22 +352,29 @@ function Invoke-HotshotInjection {
         # screenshot is already saved and on the clipboard.
         $foreground = & $GetForeground
         if ($null -eq $foreground -or [IntPtr]$foreground -ne $TerminalHandle) {
-            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' `
-                    -Detail "SetForegroundWindow=$([bool]$refocused); screenshot saved and on the clipboard")
+            $line = Format-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' `
+                -Detail "SetForegroundWindow=$([bool]$refocused); screenshot saved and on the clipboard"
+            Write-Warning $line
+            Write-HotshotLog -Line $line
             return
         }
         $escaped = ConvertTo-SendKeysEscaped -Text $Text
         try {
             & $SendKeys $escaped
         } catch {
-            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail "$_")
+            $line = Format-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail "$_"
+            Write-Warning $line
+            Write-HotshotLog -Line $line
         }
     } else {
-        Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.no_foreground_terminal')
+        $line = Format-HotshotDiagnostic -Severity WARN -Event 'injection.no_foreground_terminal'
+        Write-Warning $line
+        Write-HotshotLog -Line $line
     }
 }
 
 Export-ModuleMember -Function Get-TargetCli, Get-HotshotTypedText, ConvertTo-SendKeysEscaped, `
     Get-HotshotVerboseLogging, Get-RedactedPath, Format-HotshotDiagnostic, `
+    Get-HotshotLogPath, Write-HotshotLog, `
     Wait-HotshotClipboardImage, Get-HotshotShotPath, Resolve-HotshotDirectory, New-HotshotClipboardDataObject, `
     Set-HotshotClipboardDataObject, Invoke-HotshotInjection

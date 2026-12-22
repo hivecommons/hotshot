@@ -4,6 +4,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- Linux and Windows: every diagnostic line (events and fatal `hotshot:` messages) is now also appended to a size-capped per-user log — `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows — because both documented hotkey launch modes run the capture script with no terminal, so `stderr` was discarded and a failed capture left no record to triage (#414).
+
 ### Fixed
 
 - macOS: when the screenshot folder cannot be opened, `ERROR watcher.open_failed` is now logged once per folder instead of every 30 s (with a `watcher.stopped` line each time) for as long as the app runs; `watcher.stopped` is now only logged when a live watch is dropped (#401).

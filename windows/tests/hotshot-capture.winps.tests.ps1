@@ -105,6 +105,12 @@ $r.clipFiles = @($dataObj.GetFileDropList()) -join '|'
 Set-HotshotClipboardDataObject -DataObject $dataObj -SetDataObject { param($o) throw 'boom' } -WarningVariable clipWarnings
 $r.clipFailure = @($clipWarnings | ForEach-Object { "$_" }) -join '|'
 
+# The diagnostics above must also append to the per-user capture log (#414);
+# HOTSHOT_LOG_DIR (inherited from the parent) redirects it into the temp root.
+$logPath = Join-Path $env:HOTSHOT_LOG_DIR 'capture.log'
+$r.logSinkLines = @()
+if (Test-Path -LiteralPath $logPath) { $r.logSinkLines = @(Get-Content -LiteralPath $logPath | ForEach-Object { "$_" }) }
+
 $r | ConvertTo-Json -Compress
 '@
 
@@ -129,6 +135,7 @@ function Wait-HotshotClipboardImage {
 }
 function Resolve-HotshotDirectory { param([string]$Dir) return $Dir }
 function Get-HotshotShotPath { param([string]$Dir) Write-StubCall 'Get-HotshotShotPath'; return (Join-Path $Dir 'hotshot-stub.png') }
+function Write-HotshotLog { param([string]$Line) Write-StubCall 'Write-HotshotLog' }
 function New-HotshotClipboardDataObject { param([object]$Image, [string]$ShotPath) Write-StubCall 'New-HotshotClipboardDataObject'; return $ShotPath }
 function Set-HotshotClipboardDataObject { param([object]$DataObject) Write-StubCall 'Set-HotshotClipboardDataObject' }
 function Get-TargetCli { param([uint32]$RootPid) Write-StubCall 'Get-TargetCli'; return 'claude' }
@@ -139,7 +146,7 @@ function Invoke-HotshotInjection {
     Add-Content -Path $env:HOTSHOT_TEST_LOG -Value "typed:$Text"
 }
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
-    New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
+    Write-HotshotLog, New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
     Get-HotshotTypedText, Invoke-HotshotInjection
 '@
 
@@ -177,12 +184,16 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             Set-Content -Path $probe -Value $script:ModuleProbe
             $env:HOTSHOT_TEST_MODULE = $script:ModuleSrc
             $env:HOTSHOT_TEST_CWD = $script:TempRoot
+            # Redirect the module's diagnostic sink (issue #414) into the temp
+            # root so the child powershell.exe never touches the real
+            # %LOCALAPPDATA%\Hotshot\capture.log.
+            $env:HOTSHOT_LOG_DIR = Join-Path $script:TempRoot 'log'
             $script:Result = Invoke-WinPS -File $probe
             $script:Got = if ($script:Result.ExitCode -eq 0) { $script:Result.Stdout[-1] | ConvertFrom-Json } else { $null }
         }
 
         AfterEach {
-            Remove-Item Env:HOTSHOT_TEST_MODULE, Env:HOTSHOT_TEST_CWD -ErrorAction SilentlyContinue
+            Remove-Item Env:HOTSHOT_TEST_MODULE, Env:HOTSHOT_TEST_CWD, Env:HOTSHOT_LOG_DIR -ErrorAction SilentlyContinue
         }
 
         It 'imports and runs under Windows PowerShell 5' {
@@ -256,6 +267,15 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got.clipFiles | Should -Be 'C:\Shots\clip.png'
             $script:Got.clipFailure | Should -Match 'could not rewrite the clipboard: boom'
         }
+
+        It 'appends the diagnostics to the capture log like the pwsh host does (issue #414)' {
+            $lines = @($script:Got.logSinkLines)
+            $lines.Count | Should -Be 4
+            $lines[0] | Should -Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2} hotshot \[WARN\] injection\.focus_lost: SetForegroundWindow=False'
+            $lines[1] | Should -Match 'hotshot \[WARN\] injection\.shell_metachars_refused: path=<redacted>$'
+            $lines[2] | Should -Match ' hotshot \[WARN\] injection\.no_foreground_terminal$'
+            $lines[3] | Should -Match ' hotshot: could not rewrite the clipboard: boom$'
+        }
     }
 
     Context 'hotshot-capture.ps1 entry script' {
@@ -295,7 +315,9 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $result.ExitCode | Should -Be 1
             $result.Stderr | Should -Match 'hotshot: capture cancelled or timed out'
             Test-Path $script:ShotDir | Should -BeFalse
-            Read-StubCallLog | Should -Be @('Start-Process:ms-screenclip:', 'Wait-HotshotClipboardImage')
+            # Write-HotshotLog is the Fail exit appending the message to the
+            # per-user capture log (issue #414).
+            Read-StubCallLog | Should -Be @('Start-Process:ms-screenclip:', 'Wait-HotshotClipboardImage', 'Write-HotshotLog')
         }
     }
 

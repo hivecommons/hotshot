@@ -111,3 +111,10 @@ omit the screenshot directory, filenames, and other local values — matching
 the macOS app. Set the `HOTSHOT_VERBOSE_LOGGING=1` environment variable
 before running `hotshot-capture.ps1` to include the redacted values for
 local debugging. This stays local only; no telemetry is sent anywhere.
+
+Both documented launch modes (Start Menu shortcut, AutoHotkey) run the
+script with a hidden window, so `stderr` is discarded there. Every
+diagnostic line (events and fatal `hotshot:` messages) is also appended to
+`%LOCALAPPDATA%\Hotshot\capture.log`, size-capped at 64 KiB — read it with
+`Get-Content -Tail 50` after a capture that failed from the hotkey
+(`HOTSHOT_LOG_DIR` redirects the log elsewhere).

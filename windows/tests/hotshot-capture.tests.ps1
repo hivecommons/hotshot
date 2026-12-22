@@ -1,5 +1,16 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'HotshotCapture.psm1') -Force
+    # The module's diagnostics append to a per-user capture log (issue #414);
+    # point the sink at a per-run temp so no test touches the real
+    # %LOCALAPPDATA%\Hotshot\capture.log.
+    $script:LogDir = Join-Path ([IO.Path]::GetTempPath()) ('hotshot-pester-log-' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
+    $env:HOTSHOT_LOG_DIR = $script:LogDir
+}
+
+AfterAll {
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:LogDir
+    Remove-Item Env:HOTSHOT_LOG_DIR -ErrorAction SilentlyContinue
 }
 
 Describe 'Get-TargetCli' {
@@ -356,6 +367,62 @@ Describe 'Format-HotshotDiagnostic' {
     }
 }
 
+Describe 'Get-HotshotLogPath' {
+    It 'defaults to capture.log in the %LOCALAPPDATA% Hotshot folder the installer uses' {
+        $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $HOME }
+        Get-HotshotLogPath | Should -Be (Join-Path (Join-Path $base 'Hotshot') 'capture.log')
+    }
+
+    It 'honors HOTSHOT_LOG_DIR when it is set' {
+        $dir = Join-Path $TestDrive 'redirected'
+        try {
+            $env:HOTSHOT_LOG_DIR = $dir
+            Get-HotshotLogPath | Should -Be (Join-Path $dir 'capture.log')
+        } finally {
+            $env:HOTSHOT_LOG_DIR = $script:LogDir
+        }
+    }
+}
+
+Describe 'Write-HotshotLog' {
+    It 'appends a timestamped line and creates the folder on first use' {
+        $log = Join-Path $TestDrive 'nested' 'state' 'capture.log'
+        Write-HotshotLog -Line 'hotshot [WARN] injection.focus_lost' -LogPath $log
+        Test-Path -LiteralPath $log | Should -BeTrue
+        $lines = @(Get-Content -LiteralPath $log)
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2} hotshot \[WARN\] injection\.focus_lost$'
+    }
+
+    It 'keeps appending rather than rewriting' {
+        $log = Join-Path $TestDrive 'append' 'capture.log'
+        Write-HotshotLog -Line 'first' -LogPath $log
+        Write-HotshotLog -Line 'second' -LogPath $log
+        @(Get-Content -LiteralPath $log).Count | Should -Be 2
+        @(Get-Content -LiteralPath $log)[-1] | Should -Match ' second$'
+    }
+
+    It 'cuts the log back to its most recent half on a line boundary when over the cap' {
+        $log = Join-Path $TestDrive 'cap' 'capture.log'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+        1..40 | ForEach-Object { "2026-12-22T00:00:00 filler line $_" } | Set-Content -LiteralPath $log
+        $before = (Get-Item -LiteralPath $log).Length
+        Write-HotshotLog -Line 'after the cap' -LogPath $log -MaxBytes 300
+        $lines = @(Get-Content -LiteralPath $log)
+        $before | Should -BeGreaterThan 300
+        (Get-Item -LiteralPath $log).Length | Should -BeLessThan $before
+        $lines[0] | Should -Match '^2026-12-22T00:00:00 filler line \d+$'   # not a partial line
+        $lines[-1] | Should -Match ' after the cap$'
+        $lines | Should -Not -Contain '2026-12-22T00:00:00 filler line 1'   # the oldest half is gone
+    }
+
+    It 'never throws when the log cannot be written' {
+        $dirAsLog = Join-Path $TestDrive 'blocked'
+        New-Item -ItemType Directory -Force -Path $dirAsLog | Out-Null   # a directory where the file should be
+        { Write-HotshotLog -Line 'hotshot: unwritable' -LogPath $dirAsLog } | Should -Not -Throw
+    }
+}
+
 Describe 'Wait-HotshotClipboardImage' {
     BeforeEach {
         $script:Seq = [System.Collections.Generic.Queue[uint32]]::new()
@@ -552,6 +619,9 @@ Describe 'Set-HotshotClipboardDataObject' {
 
         $script:Warnings.Count | Should -Be 1
         "$($script:Warnings[0])" | Should -Be 'hotshot: could not rewrite the clipboard: clipboard busy'
+        # The same line reaches the per-user capture log (issue #414).
+        (Get-Content -LiteralPath (Join-Path $script:LogDir 'capture.log'))[-1] |
+            Should -Match ' hotshot: could not rewrite the clipboard: clipboard busy$'
     }
 }
 
@@ -684,5 +754,19 @@ Describe 'Invoke-HotshotInjection' {
 
         $script:Calls | Should -Be @('foreground:42', 'sleep', 'send:{[}C:\Shots\a.png{]} ')
         $w | Should -BeNullOrEmpty
+    }
+
+    It 'appends the warning to the per-user capture log so a hidden-window run can be triaged (issue #414)' {
+        $log = Join-Path $script:LogDir 'capture.log'
+        $before = if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log).Count } else { 0 }
+        $fakes = $script:Fakes.Clone()
+        $fakes.GetForeground = { [IntPtr]7 }
+        Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
+            @fakes -WarningVariable w -WarningAction SilentlyContinue
+
+        "$w" | Should -Match 'injection\.focus_lost'
+        $lines = @(Get-Content -LiteralPath $log)
+        $lines.Count | Should -Be ($before + 1)
+        $lines[-1] | Should -Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2} hotshot \[WARN\] injection\.focus_lost: SetForegroundWindow=True; screenshot saved and on the clipboard$'
     }
 }

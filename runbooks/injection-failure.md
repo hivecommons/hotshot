@@ -7,7 +7,9 @@ User impact: the screenshot is taken, but its path (or image paste) never appear
 Diagnostics are stable event names and severities. Set `HOTSHOT_VERBOSE_LOGGING=1` before launching to include redacted values.
 
 - macOS: quit hotshot, run `HOTSHOT_VERBOSE_LOGGING=1 .build/release/hotshot` from a terminal (or watch Console.app, filter on `Hotshot`).
-- Linux / Windows: set the variable before running `hotshot-capture.sh` / `hotshot-capture.ps1`; events go to `stderr`.
+- Linux / Windows: set the variable before running `hotshot-capture.sh` / `hotshot-capture.ps1`; events go to `stderr`. A hotkey launch has no terminal, so every diagnostic line (events and fatal messages alike) is also appended to a per-user log that survives the run:
+  - Linux: `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` — size-capped at 64 KiB (`HOTSHOT_LOG_MAX` overrides); read it with `tail -n 50` after a failed capture.
+  - Windows: `%LOCALAPPDATA%\Hotshot\capture.log` — same 64 KiB cap; read it with `Get-Content -Tail 50`.
 
 ## 2. Match the last event to a cause
 
@@ -40,7 +42,7 @@ On macOS, if no event is logged at all, hotshot is probably not running: relaunc
 
 ### Capture script stopped with a `hotshot:` message (Linux, Windows)
 
-These lines have no event name and stop the run, so nothing reaches the terminal or the clipboard. On Linux the message is also shown as a desktop notification when `notify-send` is installed. When the script is started from a hotkey, run it once from a terminal to see the message. The folder is shown as `<redacted>` unless `HOTSHOT_VERBOSE_LOGGING=1` is set.
+These lines have no event name and stop the run, so nothing reaches the terminal or the clipboard. On Linux the message is also shown as a desktop notification when `notify-send` is installed. When the script is started from a hotkey there is no terminal for `stderr`, so the message is appended to the per-user capture log (see section 1) — read it there after the fact instead of re-running from a terminal. The folder is shown as `<redacted>` unless `HOTSHOT_VERBOSE_LOGGING=1` is set.
 
 | Message | Meaning | Action |
 |---|---|---|

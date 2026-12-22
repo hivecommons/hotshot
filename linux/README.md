@@ -140,3 +140,9 @@ screenshot directory, filenames, and other local values — matching the macOS
 app. Set `HOTSHOT_VERBOSE_LOGGING=1` before running `hotshot-capture.sh` to
 include the redacted values for local debugging. This stays local only; no
 telemetry is sent anywhere.
+
+A global hotkey launches the script without a terminal, so `stderr` is
+discarded there. Every diagnostic line (events and fatal `hotshot:` messages)
+is also appended to `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log`,
+size-capped at 64 KiB (`HOTSHOT_LOG_MAX` overrides) — `tail` it after a
+capture that failed from the hotkey.

@@ -35,6 +35,10 @@ Add-Type -Namespace Hotshot -Name Native -MemberDefinition @'
 
 function Fail([string]$msg) {
     Write-Error "hotshot: $msg" -ErrorAction Continue
+    # The documented launch modes (Start Menu shortcut, hotshot.ahk) run this
+    # script with a hidden window, so stderr is discarded; append the message
+    # to the per-user capture log so the failure can be read back (#414).
+    Write-HotshotLog -Line "hotshot: $msg"
     exit 1
 }
 

@@ -87,6 +87,11 @@ function Get-RedactedPath {
     return '<redacted>'
 }
 
+function Write-HotshotLog {
+    param([string]$Line)
+    Write-StubCall 'Write-HotshotLog' @{ Line = $Line }
+}
+
 function New-HotshotClipboardDataObject {
     param([object]$Image, [string]$ShotPath)
     Write-StubCall 'New-HotshotClipboardDataObject' @{ ImageKind = "$($Image.Kind)"; ShotPath = $ShotPath }
@@ -121,8 +126,8 @@ function Invoke-HotshotInjection {
 }
 
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
-    Get-HotshotVerboseLogging, Get-RedactedPath, New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection
+    Get-HotshotVerboseLogging, Get-RedactedPath, Write-HotshotLog, New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, `
+    Get-TargetCli, Get-HotshotTypedText, Invoke-HotshotInjection
 '@
 
     # Defined in the child's top scope, so the script resolves Start-Process
@@ -316,9 +321,15 @@ Describe 'hotshot-capture.ps1' {
             $script:Result.Stdout | Should -BeNullOrEmpty
         }
 
+        It 'appends the fatal message to the per-user capture log so a hidden-window run can be triaged (issue #414)' {
+            $sink = Get-StubCall 'Write-HotshotLog'
+            $sink.Count | Should -Be 1
+            $sink[0].Line | Should -Be 'hotshot: capture cancelled or timed out (no image appeared on the clipboard)'
+        }
+
         It 'stops before touching the filesystem, clipboard or terminal' {
             Test-Path $script:ShotDir | Should -BeFalse
-            (Read-StubCallLog | ForEach-Object { $_.fn }) | Should -Be @('Start-Process', 'Wait-HotshotClipboardImage')
+            (Read-StubCallLog | ForEach-Object { $_.fn }) | Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Write-HotshotLog')
         }
     }
 
@@ -362,7 +373,7 @@ Describe 'hotshot-capture.ps1' {
 
         It 'stops before reserving, saving, touching the clipboard or typing' {
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Write-HotshotLog')
         }
     }
 
@@ -398,7 +409,7 @@ Describe 'hotshot-capture.ps1' {
 
         It 'stops before saving, touching the clipboard or typing' {
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Write-HotshotLog')
         }
     }
 
@@ -437,7 +448,7 @@ Describe 'hotshot-capture.ps1' {
         It 'removes the empty reservation and stops before the clipboard or typing' {
             Test-Path -LiteralPath $script:ExpectedShot | Should -BeFalse
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save', 'Write-HotshotLog')
         }
     }
 

@@ -36,6 +36,11 @@ assert_eq() { # $1 = description, $2 = expected, $3 = actual
 }
 
 TMP="$(mktemp -d /tmp/hotshot-test.XXXXXX)"
+# The capture script appends its diagnostics to a per-user state log (issue
+# #414); point XDG_STATE_HOME here so no test run touches the real
+# ~/.local/state, and every `env -i` below passes it through explicitly.
+STATE="$TMP/state"
+export XDG_STATE_HOME="$STATE"
 CHILD_PIDS=()
 cleanup() {
     local pid
@@ -68,6 +73,7 @@ eval "$(extract_fn have)"
 eval "$(extract_fn children_fallback)"
 eval "$(extract_fn descendants)"
 eval "$(extract_fn classify_cli)"
+eval "$(extract_fn log_sink)"
 eval "$(extract_fn log_event)"
 eval "$(extract_fn redact)"
 eval "$(extract_fn unique_shot_path)"
@@ -168,6 +174,73 @@ assert_eq "log_event: appends detail when present" \
 assert_eq "log_event: omits colon for empty detail" \
     "hotshot [ERROR] clipboard.copyq_failed" \
     "$(log_event ERROR clipboard.copyq_failed "" 2>&1)"
+
+# ==============================================================================
+# log_sink (issue #414: diagnostics survive a hotkey launch, which has no
+# terminal for stderr)
+# ==============================================================================
+SINKSTATE="$TMP/sink-state"
+rm -rf "$SINKSTATE"
+XDG_STATE_HOME="$SINKSTATE" log_event WARN injection.focus_lost "screenshot saved"
+SINKLOG="$SINKSTATE/hotshot/capture.log"
+[ -f "$SINKLOG" ]
+check "log_sink: creates the state log under XDG_STATE_HOME" $?
+line="$(tail -n 1 "$SINKLOG")"
+case "$line" in
+    *"hotshot [WARN] injection.focus_lost: screenshot saved") ok=0 ;;
+    *) ok=1 ;;
+esac
+check "log_sink: appends the same already-redacted event line" "$ok"
+case "$line" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\ *) ok=0 ;;
+    *) ok=1 ;;
+esac
+check "log_sink: prefixes each line with an ISO-like timestamp" "$ok"
+
+# Without XDG_STATE_HOME the log falls back to ~/.local/state.
+HOMEFALLBACK="$TMP/sink-home"
+rm -rf "$HOMEFALLBACK"
+(unset XDG_STATE_HOME; HOME="$HOMEFALLBACK" log_sink "hotshot: fell back")
+[ -f "$HOMEFALLBACK/.local/state/hotshot/capture.log" ]
+check "log_sink: falls back to HOME/.local/state without XDG_STATE_HOME" $?
+grep -q "hotshot: fell back" "$HOMEFALLBACK/.local/state/hotshot/capture.log"
+check "log_sink: fallback log carries the line" $?
+
+# Over the cap the log is cut back to its most recent half, on a line
+# boundary, and the new line lands last.
+CAPSTATE="$TMP/sink-cap"
+rm -rf "$CAPSTATE"
+mkdir -p "$CAPSTATE/hotshot"
+printf '2026-12-22T00:00:00 hotshot [INFO] filler.line.%s\n' $(seq 1 40) >"$CAPSTATE/hotshot/capture.log"
+before="$(wc -c <"$CAPSTATE/hotshot/capture.log")"
+XDG_STATE_HOME="$CAPSTATE" HOTSHOT_LOG_MAX=300 log_sink "hotshot [WARN] after.cap"
+after_log="$(cat "$CAPSTATE/hotshot/capture.log")"
+after="$(wc -c <<<"$after_log")"
+ok=1; [ "$after" -lt "$before" ] && ok=0
+check "log_sink: over the cap the log shrinks" "$ok"
+case "$(head -n 1 "$CAPSTATE/hotshot/capture.log")" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*) ok=0 ;;
+    *) ok=1 ;;
+esac
+check "log_sink: the trimmed log starts at a line boundary" "$ok"
+case "$after_log" in
+    *hotshot\ \[WARN\]\ after.cap) ok=0 ;;
+    *) ok=1 ;;
+esac
+check "log_sink: the new line is appended last after the trim" "$ok"
+ok=1; [ "$after" -le 300 ] && ok=0
+check "log_sink: the trimmed log stays within the cap plus the new line" "$ok"
+
+# An unwritable state directory must not fail the capture: log_sink's errors
+# stay silent and the caller keeps going.
+ROSTATE="$TMP/sink-ro"
+mkdir -p "$ROSTATE"
+chmod 500 "$ROSTATE"
+out="$(XDG_STATE_HOME="$ROSTATE" log_sink "hotshot: silenced" 2>&1)"
+rc=$?
+assert_eq "log_sink: unwritable state dir: exit 0" "0" "$rc"
+assert_eq "log_sink: unwritable state dir: no stderr output" "" "$out"
+chmod 700 "$ROSTATE"
 
 assert_eq "redact: hides the value by default" \
     "<redacted>" "$(redact '/home/u/Pictures/hotshot/shot-1.png')"
@@ -342,6 +415,32 @@ out="$(env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_SESSION_TYPE BASH_ENV="${HOTSHOT
 rc=$?
 assert_eq "no graphical session: exit 1" "1" "$rc"
 case "$out" in *"no graphical session detected"*) check "no graphical session: message" 0 ;; *) check "no graphical session: message" 1 ;; esac
+# The die message also reaches the state log, so a hotkey launch (no
+# terminal, stderr discarded) can still be triaged (issue #414).
+grep -q "no graphical session detected" "$STATE/hotshot/capture.log"
+check "no graphical session: die message appended to the state log" $?
+
+# Over HOTSHOT_LOG_MAX the state log is trimmed to its most recent half
+# before the new line is appended; run through the real script's die path so
+# the trim itself is exercised end to end.
+CAPSTATE2="$TMP/capstate-e2e"
+rm -rf "$CAPSTATE2"
+mkdir -p "$CAPSTATE2/hotshot"
+printf '2026-12-22T00:00:00 hotshot [INFO] filler.event.%s\n' $(seq 1 30) >"$CAPSTATE2/hotshot/capture.log"
+env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_SESSION_TYPE XDG_STATE_HOME="$CAPSTATE2" HOTSHOT_LOG_MAX=250 \
+    BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" PATH="$PATH" bash "$SCRIPT" >/dev/null 2>&1
+grep -q "no graphical session detected" "$CAPSTATE2/hotshot/capture.log"
+check "log cap e2e: die message appended after the trim" $?
+ok=1; [ "$(wc -c <"$CAPSTATE2/hotshot/capture.log")" -le 250 ] && ok=0
+check "log cap e2e: trimmed log stays within the cap plus the new line" "$ok"
+remaining="$(grep -c "filler.event" "$CAPSTATE2/hotshot/capture.log")"
+ok=1; [ "$remaining" -lt 30 ] && ok=0
+check "log cap e2e: older lines dropped by the trim ($remaining left)" "$ok"
+case "$(head -n 1 "$CAPSTATE2/hotshot/capture.log")" in
+    2026-12-22T00:00:00*) ok=1 ;;
+    *) ok=0 ;;
+esac
+check "log cap e2e: trimmed log starts at a line boundary" "$ok"
 
 # ==============================================================================
 # end-to-end on a fake X11 session (stubbed maim/xclip/xdotool)
@@ -378,7 +477,7 @@ run_e2e() { # $1 = focus pid; remaining args passed to the script
     local focus="$1"
     shift
     rm -f "$TYPELOG" "$CLIPLOG"
-    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$STUBS:/usr/bin:/bin" \
+    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$STUBS:/usr/bin:/bin" \
         HOTSHOT_DIR="$TMP/shots" HOTSHOT_TEST_FOCUS_PID="$focus" \
         bash "$SCRIPT" "$@"
 }
@@ -492,7 +591,7 @@ EOF
 chmod +x "$XDGE2E"/*
 root="$(spawn_tree claude)"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$XDGE2E:/usr/bin:/bin" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$XDGE2E:/usr/bin:/bin" \
     HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full 2>"$TMP/e2e-xdg.err")"
 rc=$?
 assert_eq "e2e xdg-user-dir: exit 0" "0" "$rc"
@@ -503,7 +602,7 @@ assert_eq "e2e xdg-user-dir: typed bracketed path" "[$shot] " "$(cat "$TYPELOG")
 # Exported XDG_PICTURES_DIR wins over xdg-user-dir.
 root="$(spawn_tree claude)"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$XDGE2E:/usr/bin:/bin" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$XDGE2E:/usr/bin:/bin" \
     XDG_PICTURES_DIR="$TMP/pics" HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full 2>"$TMP/e2e-xdgenv.err")"
 rc=$?
 assert_eq "e2e XDG_PICTURES_DIR: exit 0" "0" "$rc"
@@ -540,7 +639,7 @@ else
     chmod 500 "$TMP/roshots"
     # timeout: a regression that keeps probing -N names would otherwise hang here
     rm -f "$TYPELOG" "$CLIPLOG"
-    timeout 10 env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$STUBS:/usr/bin:/bin" \
+    timeout 10 env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$STUBS:/usr/bin:/bin" \
         HOTSHOT_DIR="$TMP/shots" HOTSHOT_TEST_FOCUS_PID="$plain_root" \
         bash "$SCRIPT" --full --dir "$TMP/roshots" >/dev/null 2>"$TMP/e2e-ro.err"
     rc=$?
@@ -574,7 +673,7 @@ EOF
 chmod +x "$SCROTSTUBS"/*
 root="$(spawn_tree claude)"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$SCROTSTUBS:/usr/bin:/bin" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$SCROTSTUBS:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/shots" HOTSHOT_TEST_FOCUS_PID="$root" \
     bash "$SCRIPT" --full)"
 rc=$?
@@ -631,7 +730,7 @@ run_e2e_wayland() { # $1 = focus pid; remaining args passed to the script
     local focus="$1"
     shift
     rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG"
-    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
         PATH="$WSTUBS:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
         HOTSHOT_TEST_FOCUS_PID="$focus" \
         bash "$SCRIPT" "$@"
@@ -687,7 +786,7 @@ mv "$WSTUBS/slurp.ok" "$WSTUBS/slurp"
 # No grim on PATH -> die with install hint.
 NOGRIM="$TMP/nogrim"
 mkdir -p "$NOGRIM"
-out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 PATH="$NOGRIM:/usr/bin:/bin" \
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 PATH="$NOGRIM:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/wshots" bash "$SCRIPT" --full 2>&1)"
 rc=$?
 assert_eq "e2e wayland no grim: exit 1" "1" "$rc"
@@ -705,7 +804,7 @@ EOF
 chmod +x "$TMP/ydostubs"/*
 root="$(spawn_tree claude)"
 rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$TMP/ydostubs:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full)"
 rc=$?
@@ -723,7 +822,7 @@ EOF
 chmod +x "$HYPRSTUBS"/*
 root="$(spawn_tree copilot)"
 rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=test \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=test \
     PATH="$HYPRSTUBS:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full)"
 rc=$?
@@ -751,7 +850,7 @@ EOF
 chmod +x "$STEALSTUBS"/*
 root="$(spawn_tree claude)"
 rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG" "$STEALMARK"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$STEALSTUBS:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full 2>"$TMP/wsteal.err")"
 rc=$?
@@ -781,7 +880,7 @@ EOF
 chmod +x "$HYPRSTEAL"/*
 root="$(spawn_tree copilot)"
 rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG" "$STEALMARK"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=test \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=test \
     PATH="$HYPRSTEAL:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full 2>"$TMP/hsteal.err")"
 rc=$?
@@ -811,7 +910,7 @@ EOF
 chmod +x "$IPCFAIL"/*
 root="$(spawn_tree claude)"
 rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG" "$STEALMARK"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$IPCFAIL:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full 2>"$TMP/ipcfail.err")"
 rc=$?
@@ -842,7 +941,7 @@ EOF
 chmod +x "$HYPRNULL"/*
 root="$(spawn_tree copilot)"
 rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG" "$STEALMARK"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=test \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=test \
     PATH="$HYPRNULL:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full 2>"$TMP/hyprnull.err")"
 rc=$?
@@ -858,7 +957,7 @@ check "e2e hyprland null focus after capture: focus_lost warning emitted" $?
 # is no pre-capture pid to compare against, so the text is still typed.
 root="$(spawn_tree claude)"
 rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 \
     PATH="$WSTUBS:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     bash "$SCRIPT" --full)"
 rc=$?
@@ -877,7 +976,7 @@ run_e2e_stubs() { # $1 = stub dir, $2 = focus pid; remaining args passed on
     local stubs="$1" focus="$2"
     shift 2
     rm -f "$TYPELOG" "$CLIPLOG" "$COPYQLOG"
-    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$stubs:/usr/bin:/bin" \
+    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$stubs:/usr/bin:/bin" \
         HOTSHOT_DIR="$TMP/shots" HOTSHOT_TEST_FOCUS_PID="$focus" \
         bash "$SCRIPT" "$@"
 }
@@ -989,9 +1088,13 @@ grep -q -- "path=<redacted>" "$TMP/noxdo.err"
 check "e2e no xdotool: warning carries a stable redacted marker" $?
 ok=1; [ ! -e "$TYPELOG" ] && ok=0
 check "e2e no xdotool: nothing typed" "$ok"
+# The warning also reached the state log (issue #414): a hotkey launch has
+# no stderr, only the log.
+grep -q "hotshot \[WARN\] injection.tool_missing" "$STATE/hotshot/capture.log"
+check "e2e no xdotool: warning appended to the state log" $?
 
 # Same as above, but HOTSHOT_VERBOSE_LOGGING=1 opts back into the raw path.
-shot_v="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$NOXDO:/usr/bin:/bin" \
+shot_v="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$NOXDO:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/vshots" HOTSHOT_TEST_FOCUS_PID="$plain_root" \
     HOTSHOT_VERBOSE_LOGGING=1 bash "$SCRIPT" --full 2>"$TMP/noxdo-verbose.err")"
 grep -q -- "$shot_v" "$TMP/noxdo-verbose.err"
@@ -1080,9 +1183,9 @@ cp "$STUBS/maim" "$STUBS/xclip" "$STUBS/xdotool" "$FROZEN/"
 printf '#!/usr/bin/env bash\necho 20260304-050607-123\n' >"$FROZEN/date"
 chmod +x "$FROZEN/date"
 rm -rf "$TMP/frozenshots"
-shot1="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$FROZEN:/usr/bin:/bin" \
+shot1="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$FROZEN:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/frozenshots" HOTSHOT_TEST_FOCUS_PID="$plain_root" bash "$SCRIPT" --full --no-type 2>/dev/null)"
-shot2="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$FROZEN:/usr/bin:/bin" \
+shot2="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$FROZEN:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/frozenshots" HOTSHOT_TEST_FOCUS_PID="$plain_root" bash "$SCRIPT" --full --no-type 2>/dev/null)"
 assert_eq "e2e same-instant captures: first keeps the millisecond name" \
     "$TMP/frozenshots/hotshot-20260304-050607-123.png" "$shot1"
@@ -1099,7 +1202,7 @@ cp "$STUBS/maim" "$STUBS/xclip" "$STUBS/xdotool" "$BBDATE/"
 printf '#!/usr/bin/env bash\ncase "$1" in *%%3N) echo 20260304-050607- ;; *) echo 20260304-050607 ;; esac\n' >"$BBDATE/date"
 chmod +x "$BBDATE/date"
 rm -rf "$TMP/bbshots"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$BBDATE:/usr/bin:/bin" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$BBDATE:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/bbshots" HOTSHOT_TEST_FOCUS_PID="$plain_root" bash "$SCRIPT" --full --no-type 2>/dev/null)"
 case "$shot" in
     "$TMP/bbshots/hotshot-20260304-050607-"[0-9][0-9][0-9].png) ok=0 ;;
@@ -1113,7 +1216,7 @@ check "e2e date without %3N: name keeps three millisecond digits ($shot)" "$ok"
 NOEPOCHRC="$TMP/noepoch.rc"
 printf '[ -n "${HOTSHOT_COVERAGE_RC:-}" ] && . "$HOTSHOT_COVERAGE_RC"\nunset EPOCHREALTIME\n' >"$NOEPOCHRC"
 rm -rf "$TMP/bbshots"
-shot="$(env -i BASH_ENV="$NOEPOCHRC" HOTSHOT_COVERAGE_RC="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$BBDATE:/usr/bin:/bin" \
+shot="$(env -i BASH_ENV="$NOEPOCHRC" HOTSHOT_COVERAGE_RC="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$BBDATE:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/bbshots" HOTSHOT_TEST_FOCUS_PID="$plain_root" bash "$SCRIPT" --full --no-type 2>/dev/null)"
 assert_eq "e2e date without %3N and no EPOCHREALTIME: milliseconds fall back to 000" \
     "$TMP/bbshots/hotshot-20260304-050607-000.png" "$shot"
@@ -1123,7 +1226,7 @@ NOWLCOPY="$TMP/nowlcopy"
 mkdir -p "$NOWLCOPY"
 cp "$WSTUBS/grim" "$WSTUBS/slurp" "$WSTUBS/wtype" "$WSTUBS/swaymsg" "$NOWLCOPY/"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$NOWLCOPY:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$plain_root" \
     bash "$SCRIPT" --full 2>"$TMP/nowlcopy.err")"
@@ -1139,7 +1242,7 @@ NOTYPER="$TMP/notyper"
 mkdir -p "$NOTYPER"
 cp "$WSTUBS/grim" "$WSTUBS/slurp" "$WSTUBS/wl-copy" "$WSTUBS/swaymsg" "$NOTYPER/"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$NOTYPER:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$plain_root" \
     bash "$SCRIPT" --full 2>"$TMP/notyper.err")"
@@ -1156,7 +1259,7 @@ ok=1; [ ! -e "$TYPELOG" ] && ok=0
 check "e2e wayland no typing tool: nothing typed" "$ok"
 
 # Same as above, but HOTSHOT_VERBOSE_LOGGING=1 opts back into the raw path.
-shot_v="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot_v="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$NOTYPER:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wvshots" \
     HOTSHOT_TEST_FOCUS_PID="$plain_root" HOTSHOT_VERBOSE_LOGGING=1 \
     bash "$SCRIPT" --full 2>"$TMP/notyper-verbose.err")"
@@ -1170,7 +1273,7 @@ cp "$WSTUBS/grim" "$WSTUBS/slurp" "$WSTUBS/wl-copy" "$WSTUBS/swaymsg" "$FAILWTYP
 printf '#!/usr/bin/env bash\nexit 1\n' >"$FAILWTYPE/wtype"
 chmod +x "$FAILWTYPE/wtype"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$FAILWTYPE:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$plain_root" \
     bash "$SCRIPT" --full 2>"$TMP/failwtype.err")"
@@ -1183,7 +1286,7 @@ check "e2e wayland wtype failure: screenshot still created" "$ok"
 
 # Screenshot directory cannot be created -> die before any capture.
 : >"$TMP/notadir"
-out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$STUBS:/usr/bin:/bin" \
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$STUBS:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/notadir/sub" HOTSHOT_TEST_FOCUS_PID="$plain_root" \
     bash "$SCRIPT" --full 2>&1)"
 rc=$?
@@ -1274,7 +1377,7 @@ NOCAPTURE="$TMP/nocapture"
 mkdir -p "$NOCAPTURE"
 cp "$STUBS/xclip" "$STUBS/xdotool" "$NOCAPTURE/"
 rm -rf "$TMP/nocapshots"
-out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" DISPLAY=:99 PATH="$NOCAPTURE:/usr/bin:/bin" \
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" DISPLAY=:99 PATH="$NOCAPTURE:/usr/bin:/bin" \
     HOTSHOT_DIR="$TMP/nocapshots" HOTSHOT_TEST_FOCUS_PID="$plain_root" \
     bash "$SCRIPT" 2>&1)"
 rc=$?
@@ -1321,7 +1424,7 @@ cp "$WSTUBS/grim" "$WSTUBS/slurp" "$WSTUBS/wtype" "$WSTUBS/swaymsg" "$FAILWLCOPY
 printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 1\n' >"$FAILWLCOPY/wl-copy"
 chmod +x "$FAILWLCOPY/wl-copy"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$FAILWLCOPY:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$plain_root" \
     bash "$SCRIPT" --full 2>"$TMP/failwlcopy.err")"
@@ -1338,7 +1441,7 @@ cp "$WSTUBS/grim" "$WSTUBS/slurp" "$WSTUBS/wl-copy" "$WSTUBS/swaymsg" "$FAILYDO/
 printf '#!/usr/bin/env bash\nexit 1\n' >"$FAILYDO/ydotool"
 chmod +x "$FAILYDO/ydotool"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$FAILYDO:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$plain_root" \
     bash "$SCRIPT" --full 2>"$TMP/failydo.err")"
@@ -1359,7 +1462,7 @@ cp "$WSTUBS/grim" "$WSTUBS/slurp" "$WSTUBS/wl-copy" "$WSTUBS/wtype" "$NULLFOCUS/
 printf '#!/usr/bin/env bash\necho "{\"nodes\":[]}"\n' >"$NULLFOCUS/swaymsg"
 chmod +x "$NULLFOCUS/swaymsg"
 rm -f "$TYPELOG" "$CLIPLOG"
-shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" XDG_STATE_HOME="$STATE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$NULLFOCUS:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     bash "$SCRIPT" --full 2>"$TMP/nullfocus.err")"
 rc=$?

@@ -27,6 +27,9 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS" "$RESOURCES"
 
 cp .build/release/hotshot "$MACOS/hotshot"
+# The .icns is prebuilt and committed under resources/; this script only copies it.
+# After changing resources/icon.svg or resources/AppIcon.iconset/, regenerate the
+# .icns (see "App icon assets" in CONTRIBUTING.md) and commit all three together.
 cp "$PROJECT_DIR/resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 
 cat > "$CONTENTS/Info.plist" << PLIST

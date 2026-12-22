@@ -39,10 +39,22 @@ Start Menu shortcut and its `Ctrl+Alt+H` hotkey, major-upgrades it, uninstalls
 it, and generates + validates the winget manifest — so a packaging change
 that cannot build, install, upgrade or uninstall fails the PR.
 
-Pushing a `v*` tag runs [`release-windows.yml`](../../.github/workflows/release-windows.yml),
-which builds `hotshot-<version>-x64.msi` from the tag, attaches it to the
+[`release-windows.yml`](../../.github/workflows/release-windows.yml)
+builds `hotshot-<version>-x64.msi` from the tag, attaches it to the
 GitHub release, and uploads the generated winget manifest set as a workflow
-artifact (`winget-manifest`).
+artifact (`winget-manifest`). It fires on a `v*` tag push, and also accepts
+`workflow_dispatch` (pass the tag, e.g. `v0.3.0`, as the `tag` input) and
+`workflow_call` (same input), so a release workflow can run it as a job.
+
+The extra triggers matter for automated tags: GitHub never starts a workflow
+run from an event the repository's default `GITHUB_TOKEN` created, so a tag
+pushed by a workflow using that token — as the release automation's
+`scripts/release.sh cut` (#436) does, via a plain `git push` with the
+checkout's default credential — does **not** fire the tag-push trigger. A tag cut that
+way needs the MSI workflow dispatched by hand with the tag (Actions →
+Release Windows MSI → Run workflow), or the release workflow calling it via
+`workflow_call`, until that wiring lands; a tag pushed by a person (or any
+PAT) fires it directly.
 
 ## Submitting to winget-pkgs
 

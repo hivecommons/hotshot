@@ -5,9 +5,39 @@ name: Release Windows MSI
 # HiveCommons.Hotshot submission (packaging/winget/README.md). The manifest
 # submission itself stays a manual step: winget-pkgs takes one submission
 # per version, after the installer URL resolves.
+#
+# Triggers:
+#   push (tags v*)          a tag pushed by a person or a PAT fires this
+#                           workflow directly.
+#   workflow_dispatch       manual run: pass the release tag (e.g. v0.3.0)
+#                           as the `tag` input.
+#   workflow_call           a caller workflow (the release automation) can
+#                           run this as a job and pass the tag it just cut.
+#
+# The extra triggers exist because GitHub never starts a workflow run from
+# an event the repository's default GITHUB_TOKEN created: a tag pushed by a
+# workflow using that token (as scripts/release.sh cut in #436's
+# release.yml does, via a plain `git push` with the checkout's default
+# credential) does NOT fire the push trigger above. A tag pushed that way
+# needs this workflow dispatched by hand with the tag, or called from the
+# workflow that cut it (workflow_call), until the automation wires that in.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach (e.g. v0.3.0); defaults to the ref this run was dispatched on'
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach (e.g. v0.3.0); defaults to the ref this run was started on'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -19,16 +49,21 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build from the tagged commit, whatever way the run was started:
+          # the tag input when given (dispatch/call), otherwise the ref the
+          # event ran on (the tag itself for a tag push).
+          ref: ${{ inputs.tag || github.ref }}
       - name: Install WiX
         run: dotnet tool install --global wix --version 6.0.2
       - name: Derive package version from the tag
         shell: pwsh
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           $version = $env:TAG.TrimStart('v')
           if ($version -notmatch '^\d+\.\d+\.\d+$') {
-            throw "tag $env:TAG is not v<major>.<minor>.<patch>; the MSI needs a numeric ProductVersion"
+            throw "tag $env:TAG is not v<major>.<minor>.<patch>; the MSI needs a numeric ProductVersion. When dispatching or calling this workflow manually, pass the release tag (e.g. v0.3.0) as the `"tag`" input."
           }
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build MSI
@@ -38,7 +73,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh release view $env:TAG --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) {

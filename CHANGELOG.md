@@ -8,6 +8,8 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 - Windows: releases now carry a per-user MSI (`hotshot-<version>-x64.msi`) built from `packaging/winget/` — it installs the capture scripts to `%LOCALAPPDATA%\Hotshot` and creates the Start Menu shortcut with the Ctrl+Alt+H hotkey, exactly like `windows/install.ps1`, no elevation needed — and a tag push builds and attaches it automatically. It is the installer artifact for the `HiveCommons.Hotshot` winget package, whose manifest is generated from the built MSI; CI builds, installs, major-upgrades and uninstalls the MSI so the packaging cannot rot (#422).
 
+## [0.2.2] - 2026-12-22
+
 ### Fixed
 
 - macOS: when the screenshot folder cannot be opened, `ERROR watcher.open_failed` is now logged once per folder instead of every 30 s (with a `watcher.stopped` line each time) for as long as the app runs; `watcher.stopped` is now only logged when a live watch is dropped (#401).
@@ -73,7 +75,8 @@ First tagged release. Full auto-generated notes are on the [GitHub Release](http
 - Hermetic Linux and Windows test suites and extracted `HotshotCore` helpers for shared macOS decision logic.
 - Runbooks for injection failures, release rollback and postmortems.
 
-[Unreleased]: https://github.com/hivecommons/hotshot/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/hivecommons/hotshot/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/hivecommons/hotshot/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/hivecommons/hotshot/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/hivecommons/hotshot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hivecommons/hotshot/releases/tag/v0.1.0

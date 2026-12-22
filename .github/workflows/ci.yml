@@ -332,7 +332,30 @@ jobs:
         shell: pwsh
         run: |
           packaging/winget/make-manifest.ps1 -Version 0.0.1 -MsiPath hotshot-0.0.1-x64.msi -OutputDir winget-manifest
-          winget validate --manifest winget-manifest --disable-interactivity
-          if ($LASTEXITCODE -ne 0) {
-            throw "winget validate failed with exit code $LASTEXITCODE"
+          # winget validate exits 0x8A150028 (-1978335192,
+          # APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_WARNING) when
+          # validation "succeeded with warnings". The only warning this set
+          # can carry on this runner is the schema-header URL one: the
+          # runner's in-box winget never self-updates (Windows Server has no
+          # Store) and predates manifest spec versions newer than its newest
+          # embedded schema, so it compares the header URL against an older
+          # schema's $id and warns even though the generated header is
+          # exactly what current winget-pkgs manifests carry. That warning
+          # is a client-version artifact, not a manifest defect, so exactly
+          # it is tolerated; every other warning and every error still
+          # fails the job (the schema-header-not-found,
+          # header-type-mismatch and header-version-mismatch warnings all
+          # still fail, so a broken generator cannot slip through).
+          $validateOutput = winget validate --manifest winget-manifest --disable-interactivity 2>&1 | Out-String
+          $validateExit = $LASTEXITCODE
+          Write-Host $validateOutput
+          $unexpectedWarnings = @($validateOutput -split '\r?\n' |
+            Where-Object { $_ -like 'Manifest Warning: *' -and
+                            -not ($_.Contains('The schema header URL does not match the expected pattern') -and
+                                  $_.Contains('https://aka.ms/winget-manifest.')) })
+          if ($unexpectedWarnings.Count -gt 0) {
+            throw "winget validate emitted unexpected warnings: $($unexpectedWarnings -join ' | ')"
+          }
+          if ($validateExit -ne 0 -and $validateExit -ne -1978335192) {
+            throw "winget validate failed with exit code $validateExit"
           }

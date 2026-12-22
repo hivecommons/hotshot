@@ -81,7 +81,10 @@ $installerUrl = "https://github.com/hivecommons/hotshot/releases/download/v$Vers
 
 # winget manifest spec version the generated YAMLs are written against. It
 # feeds both the ManifestVersion field and the yaml-language-server schema
-# header below, so the two cannot drift.
+# header below, so the two cannot drift. Keep it at the spec version
+# winget-pkgs submissions currently use (what wingetcreate generates), not
+# at what any one local winget client supports — see the comment on
+# Get-SchemaHeader below.
 $manifestSpecVersion = '1.28.0'
 
 # Each manifest file must start with a `# yaml-language-server: $schema=...`
@@ -91,6 +94,16 @@ $manifestSpecVersion = '1.28.0'
 # though validation "succeeded with warnings" — the red "Windows MSI
 # packaging" job at run 51147159946 — so the headers are part of the
 # generated set, as wingetcreate writes them too.
+#
+# The spec version must track what winget-pkgs currently uses (what
+# wingetcreate writes; the manifests already in winget-pkgs carry the same
+# URL), not what the CI runner's winget happens to know: that client never
+# self-updates (Windows Server has no Store) and predates manifest spec
+# versions newer than its newest embedded schema, so on those it also warns
+# "The schema header URL does not match the expected pattern" on a perfectly
+# current header — the red job at run 51154248453. The CI validate step
+# tolerates exactly that one warning; see the "Generate and validate the
+# winget manifest" step in .github/workflows/ci.yml.
 function Get-SchemaHeader {
     param([Parameter(Mandatory = $true)][string]$ManifestType)
     "# yaml-language-server: `$schema=https://aka.ms/winget-manifest.$ManifestType.$manifestSpecVersion.schema.json"

@@ -24,7 +24,12 @@ PowerShell scripts are not, so the installer is a per-user MSI.
   (version / installer / defaultLocale) from a built MSI, reading the
   SHA-256, `ProductCode` and `UpgradeCode` out of the artifact so the
   manifest cannot drift from it. Validate the result with
-  `winget validate --manifest <dir>`.
+  `winget validate --manifest <dir>`. An older winget — including the
+  windows-latest runner's in-box client, which never self-updates — warns
+  `The schema header URL does not match the expected pattern` on a manifest
+  spec version newer than its newest embedded schema; the warning is a
+  client artifact (the generated header matches what winget-pkgs manifests
+  carry), and the CI validate step tolerates exactly that one.
 
 ## CI and the release flow
 

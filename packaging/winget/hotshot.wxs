@@ -35,7 +35,7 @@
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="Hotshot">
-        <Component Id="HotshotScripts" Guid="36CE001A-B75B-41BF-BC8-F018785E9A42">
+        <Component Id="HotshotScripts" Guid="36CE001A-B75B-41BF-0BC8-F018785E9A42">
           <File Id="HotshotCaptureScript" Source="..\..\windows\hotshot-capture.ps1" />
           <File Id="HotshotCaptureModule" Source="..\..\windows\HotshotCapture.psm1" />
           <File Id="HotshotAutoHotkey" Source="..\..\windows\hotshot.ahk" />

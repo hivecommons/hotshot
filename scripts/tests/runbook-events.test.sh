@@ -108,7 +108,6 @@ cat >"$RB/a.md" <<'EOF'
 EOF
 cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
     case appLaunched = "app.launched"
-    case watcherNewName = "watcher.new_name"
 EOF
 
 out="$(run_guard "$RB" "$SRC")"
@@ -381,6 +380,139 @@ assert_eq "fatal missing: exit 1" 1 "$rc"
 assert_contains "fatal missing: names the bash message" "MISSING fatal: screenshot file was not created" "$out"
 assert_contains "fatal missing: names the PowerShell message without its interpolation" "MISSING fatal: could not save screenshot in (" "$out"
 assert_contains "fatal missing: still reports the emitted event" "ok      app.launched" "$out"
+
+# ==============================================================================
+# 16. Reverse direction: an event emitted by a source but named in no runbook
+#     fails the check while documented events still report ok
+
+fixture reverse-missing
+cat >"$RB/a.md" <<'EOF'
+`app.launched` is logged.
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+    case watcherNewFiles = "watcher.new_files"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "reverse missing: exit 1" 1 "$rc"
+assert_contains "reverse missing: names the undocumented event" "MISSING watcher.new_files (emitted by a source, named in no runbook)" "$out"
+assert_contains "reverse missing: still reports the documented one" "ok      app.launched" "$out"
+
+# ==============================================================================
+# 17. The reverse direction covers the bash log_event and PowerShell literal
+#     extraction paths too, not only Swift raw values
+
+fixture reverse-missing-scripts
+cat >"$RB/a.md" <<'EOF'
+`app.launched` is logged.
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/linux/capture.sh" <<'EOF'
+log_event WARN injection.xdotool_failed
+EOF
+cat >"$SRC/windows/Capture.psm1" <<'EOF'
+Format-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail "$_"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "reverse missing scripts: exit 1" 1 "$rc"
+assert_contains "reverse missing scripts: names the bash log_event event" "MISSING injection.xdotool_failed (emitted by a source, named in no runbook)" "$out"
+assert_contains "reverse missing scripts: names the PowerShell literal event" "MISSING injection.sendkeys_failed (emitted by a source, named in no runbook)" "$out"
+
+# ==============================================================================
+# 18. Emitted dotted literals that are not events (the NON_EVENT_LITERALS
+#     allowlist) do not fail the reverse check
+
+fixture non-event-literals
+cat >"$RB/a.md" <<'EOF'
+`app.launched` is logged.
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/Sources/ClipboardWatcher.swift" <<'EOF'
+    pasteboardTypes "public.png"
+EOF
+cat >"$SRC/windows/Capture.psm1" <<'EOF'
+$cli = 'aider.exe'
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "non-event literals: exit 0" 0 "$rc"
+assert_not_contains "non-event literals: allowlisted UTI is not reported" "MISSING public.png" "$out"
+assert_not_contains "non-event literals: allowlisted CLI name is not reported" "MISSING aider.exe" "$out"
+
+# ==============================================================================
+# 19. Reverse-DNS identifiers emitted by sources are skipped in the reverse
+#     direction exactly as on the runbook side
+
+fixture reverse-dns-emitted
+cat >"$RB/a.md" <<'EOF'
+`app.launched` is logged.
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/Sources/ScreenshotFiles.swift" <<'EOF'
+    xattr "com.apple.quarantine"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "reverse-dns emitted: exit 0" 0 "$rc"
+assert_not_contains "reverse-dns emitted: identifier is not reported" "MISSING com.apple.quarantine" "$out"
+
+# ==============================================================================
+# 20. The AutoHotkey wrapper's MsgBox popup text must be quoted in a runbook;
+#     only the first quoted literal (the text before the interpolation) is required
+
+fixture ahk-quoted
+cat >"$RB/a.md" <<'EOF'
+| `app.launched` (info) | started | - |
+| `hotshot-capture.ps1 not found next to hotshot.ahk (<script path>)` (Windows popup) | wrapper could not find the capture script | - |
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/windows/hotshot.ahk" <<'EOF'
+MsgBox "hotshot-capture.ps1 not found next to hotshot.ahk (" script ")", "hotshot", "Iconx"
+EOF
+cat >"$SRC/windows/tests/hotshot.ahk" <<'EOF'
+MsgBox "a fixture popup"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "ahk quoted: exit 0" 0 "$rc"
+assert_contains "ahk quoted: MsgBox popup text before the interpolation accepted" "ok      fatal: hotshot-capture.ps1 not found next to hotshot.ahk (" "$out"
+assert_not_contains "ahk quoted: test fixtures are not scanned" "fixture popup" "$out"
+assert_eq "ahk quoted: exactly one fatal message reported" 1 "$(grep -c '^ok      fatal: ' <<<"$out")"
+
+# ==============================================================================
+# 21. An AutoHotkey MsgBox popup no runbook quotes fails the check
+
+fixture ahk-missing
+cat >"$RB/a.md" <<'EOF'
+`app.launched` is logged.
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/windows/hotshot.ahk" <<'EOF'
+MsgBox "hotshot-capture.ps1 not found next to hotshot.ahk (" script ")"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "ahk missing: exit 1" 1 "$rc"
+assert_contains "ahk missing: names the popup text" "MISSING fatal: hotshot-capture.ps1 not found next to hotshot.ahk (" "$out"
+assert_contains "ahk missing: still reports the emitted event" "ok      app.launched" "$out"
 
 # ==============================================================================
 echo

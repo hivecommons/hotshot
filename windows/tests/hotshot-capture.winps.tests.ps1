@@ -69,6 +69,13 @@ $r.redacted = Get-RedactedPath -Path 'C:\Shots\secret.png' -VerboseLogging $fals
 $r.revealed = Get-RedactedPath -Path 'C:\Shots\secret.png' -VerboseLogging $true
 $r.diag = Format-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' -Detail 'SetForegroundWindow=False'
 $r.diagNoDetail = Format-HotshotDiagnostic -Severity INFO -Event 'capture.saved'
+$r.toastXml = ConvertTo-HotshotToastXml -Message 'cannot save in <redacted> (& more)'
+# Issue #414: diagnostics mirror into a bounded local log; check the sink and
+# the warning wrapper behave the same under Windows PowerShell 5.
+$r.logPath = Get-HotshotLogPath
+Add-HotshotDiagnosticLog -Line 'hotshot [INFO] probe.log_mirror'
+Write-HotshotDiagnostic -Severity WARN -Event 'probe.log_mirror' -WarningVariable probeDiag
+$r.logWarn = @($probeDiag | ForEach-Object { "$_" }) -join '|'
 $r.resolveTilde = Resolve-HotshotDirectory -Dir '~\shots'
 $r.resolveRelative = Resolve-HotshotDirectory -Dir 'rel\shots'
 $r.resolveAbsolute = Resolve-HotshotDirectory -Dir 'C:\Shots\..\Other\'
@@ -105,6 +112,10 @@ $r.clipFiles = @($dataObj.GetFileDropList()) -join '|'
 Set-HotshotClipboardDataObject -DataObject $dataObj -SetDataObject { param($o) throw 'boom' } -WarningVariable clipWarnings
 $r.clipFailure = @($clipWarnings | ForEach-Object { "$_" }) -join '|'
 
+# Issue #414: read the local diagnostic log back after every warning-producing
+# call above has been mirrored into it.
+$r.logText = if (Test-Path $env:HOTSHOT_LOG_FILE) { (Get-Content -Raw $env:HOTSHOT_LOG_FILE) -replace "`r?`n", '|' } else { '' }
+
 $r | ConvertTo-Json -Compress
 '@
 
@@ -138,9 +149,18 @@ function Invoke-HotshotInjection {
     Write-StubCall 'Invoke-HotshotInjection'
     Add-Content -Path $env:HOTSHOT_TEST_LOG -Value "typed:$Text"
 }
+function Show-HotshotFailureNotification {
+    param([string]$Message)
+    Write-StubCall 'Show-HotshotFailureNotification'
+    Add-Content -Path $env:HOTSHOT_TEST_LOG -Value "notify:$Message"
+}
+function Add-HotshotDiagnosticLog {
+    param([string]$Line)
+    Write-StubCall 'Add-HotshotDiagnosticLog'
+}
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection
+    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog
 '@
 
     # Driver for the entry script: shadows Start-Process (functions win over
@@ -177,12 +197,14 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             Set-Content -Path $probe -Value $script:ModuleProbe
             $env:HOTSHOT_TEST_MODULE = $script:ModuleSrc
             $env:HOTSHOT_TEST_CWD = $script:TempRoot
+            # Keep the diagnostic mirror (issue #414) inside the temp root.
+            $env:HOTSHOT_LOG_FILE = Join-Path $script:TempRoot 'probe-capture.log'
             $script:Result = Invoke-WinPS -File $probe
             $script:Got = if ($script:Result.ExitCode -eq 0) { $script:Result.Stdout[-1] | ConvertFrom-Json } else { $null }
         }
 
         AfterEach {
-            Remove-Item Env:HOTSHOT_TEST_MODULE, Env:HOTSHOT_TEST_CWD -ErrorAction SilentlyContinue
+            Remove-Item Env:HOTSHOT_TEST_MODULE, Env:HOTSHOT_TEST_CWD, Env:HOTSHOT_LOG_FILE -ErrorAction SilentlyContinue
         }
 
         It 'imports and runs under Windows PowerShell 5' {
@@ -213,6 +235,11 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got.revealed | Should -Be 'C:\Shots\secret.png'
             $script:Got.diag | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=False'
             $script:Got.diagNoDetail | Should -Be 'hotshot [INFO] capture.saved'
+        }
+
+        It 'builds the same toast XML as the pwsh host' {
+            $script:Got.toastXml | Should -Be (ConvertTo-HotshotToastXml -Message 'cannot save in <redacted> (& more)')
+            $script:Got.toastXml | Should -Be '<toast><visual><binding template="ToastGeneric"><text>hotshot</text><text>cannot save in &lt;redacted&gt; (&amp; more)</text></binding></visual></toast>'
         }
 
         It 'resolves ~, relative and absolute directories to the same full paths' {
@@ -256,6 +283,15 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got.clipFiles | Should -Be 'C:\Shots\clip.png'
             $script:Got.clipFailure | Should -Match 'could not rewrite the clipboard: boom'
         }
+
+        It 'mirrors diagnostics to the local log on Windows PowerShell 5 too (issue #414)' {
+            $script:Got.logPath | Should -Be $env:HOTSHOT_LOG_FILE
+            $script:Got.logWarn | Should -Be 'hotshot [WARN] probe.log_mirror'
+            $script:Got.logText | Should -Match ([regex]::Escape('hotshot [INFO] probe.log_mirror'))
+            $script:Got.logText | Should -Match ([regex]::Escape('hotshot [WARN] probe.log_mirror'))
+            # The warnings the earlier probe calls raised are mirrored too.
+            $script:Got.logText | Should -Match ([regex]::Escape('hotshot [WARN] injection.focus_lost'))
+        }
     }
 
     Context 'hotshot-capture.ps1 entry script' {
@@ -295,7 +331,11 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $result.ExitCode | Should -Be 1
             $result.Stderr | Should -Match 'hotshot: capture cancelled or timed out'
             Test-Path $script:ShotDir | Should -BeFalse
-            Read-StubCallLog | Should -Be @('Start-Process:ms-screenclip:', 'Wait-HotshotClipboardImage')
+            Read-StubCallLog | Should -Be @(
+                'Start-Process:ms-screenclip:', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification',
+                'notify:capture cancelled or timed out (no image appeared on the clipboard)',
+                'Add-HotshotDiagnosticLog'
+            )
         }
     }
 

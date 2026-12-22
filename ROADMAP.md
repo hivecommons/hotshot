@@ -18,15 +18,18 @@ the macOS app, Linux script, and Windows helper.
 ## Near term
 
 1. **Package distribution:** extend first-class install paths beyond Homebrew
-   on macOS, documenting follow-on candidates such as winget and distro
-   packages.
+   on macOS. The next channel is a Windows winget package, tracked in
+   #422 (installer artifact, release pipeline, manifest submission, docs);
+   Linux distro packages are the follow-on candidate after that.
 2. **Cross-platform parity (consistent behavior):** keep Linux Wayland/X11
    (Linux display systems) and Windows behavior aligned
    with macOS for clipboard modes, typed injection, warning paths, and safe
    fallback when helper tools are missing, such as keeping the saved image
    available even when typed injection cannot complete.
 3. **More terminal and agent targets:** expand detection and examples for
-   terminals and AI CLIs as the ecosystem changes, while keeping unknown targets
+   terminals and AI CLIs in response to recorded demand — each addition starts
+   as a [terminal or AI CLI support request](https://github.com/hivecommons/hotshot/issues/new?template=target_request.yml)
+   rather than a pre-picked list of next targets — while keeping unknown targets
    on safe, explicit fallback behavior.
 
 ## Non-goals for now

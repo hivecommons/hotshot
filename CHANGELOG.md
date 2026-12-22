@@ -6,11 +6,20 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Added
 
+- Linux / Windows: diagnostics and fatal `hotshot:` messages are now mirrored, best-effort, into a size-capped per-user log (`${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows; override the location with `HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`), because the documented primary launch mode is a global hotkey whose hidden window makes `stderr` unreachable — so a failed hotkey capture can be triaged after the fact instead of only from a terminal re-run. Every mirrored line keeps its existing redaction and a broken sink never fails the capture (#414).
 - Windows: releases now carry a per-user MSI (`hotshot-<version>-x64.msi`) built from `packaging/winget/` — it installs the capture scripts to `%LOCALAPPDATA%\Hotshot` and creates the Start Menu shortcut with the Ctrl+Alt+H hotkey, exactly like `windows/install.ps1`, no elevation needed — and a tag push builds and attaches it automatically. It is the installer artifact for the `HiveCommons.Hotshot` winget package, whose manifest is generated from the built MSI; CI builds, installs, major-upgrades and uninstalls the MSI so the packaging cannot rot (#422).
+
+### Fixed
+
+- Windows: a fatal capture failure (a dismissed or timed-out Snipping overlay, a screenshot folder that cannot be created, reserved in, or saved to) now raises a toast notification carrying the already-redacted `hotshot:` message, falling back to a message box where toast APIs are unavailable, so it no longer reaches only the hidden console window that the Start Menu shortcut and `hotshot.ahk` launch (#415).
+- Runbooks: `runbooks/injection-failure.md` now covers the AutoHotkey wrapper's `hotshot-capture.ps1 not found next to hotshot.ahk` popup — shown when `windows/hotshot.ahk` cannot find the capture script beside it, so the hotkey does nothing except pop up — which previously matched no runbook entry (#433).
+- Guard: `scripts/runbook-events.sh` now also extracts the fixed text of `MsgBox "..."` popups from `*.ahk` files and requires it in a runbook, so the hotkey wrapper's user-visible failure mode can no longer drift from the runbooks unseen (#433).
 
 ## [0.2.2] - 2026-12-22
 
 ### Fixed
+
+- Guard: `scripts/runbook-events.sh` now also checks the reverse direction — every diagnostic event a source emits (`DiagnosticEvent` raw values, `log_event` names, `Format-HotshotDiagnostic` event literals) must be named in a runbook — so a newly emitted event can no longer ship with no runbook entry; quoted dotted literals that are not events (CLI file names, macOS UTIs, SF Symbol names) are skipped through an explicit `NON_EVENT_LITERALS` allowlist (#409).
 
 - macOS: when the screenshot folder cannot be opened, `ERROR watcher.open_failed` is now logged once per folder instead of every 30 s (with a `watcher.stopped` line each time) for as long as the app runs; `watcher.stopped` is now only logged when a live watch is dropped (#401).
 - macOS: a screenshot folder override stored with a leading `~` (e.g. `defaults write` with `~/Shots`) is now expanded once where it is read, so the folder created at launch is the real one instead of a literal `~` directory relative to the working directory (#399).

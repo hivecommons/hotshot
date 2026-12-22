@@ -1,0 +1,36 @@
+# winget manifest for hotshot (singleton format: one installer, one locale).
+# Rendered by packaging/winget.ps1 -- the VERSION / INSTALLER_URL / SHA256
+# placeholders are filled in from a release version and the SHA256 of its
+# Windows zip; do not commit a rendered copy. Submitted to
+# microsoft/winget-pkgs under
+# manifests/h/HiveCommons/Hotshot/<version>/ per packaging/README.md.
+PackageIdentifier: HiveCommons.Hotshot
+PackageVersion: {{VERSION}}
+PackageLocale: en-US
+Publisher: Hive Commons
+PublisherUrl: https://github.com/hivecommons
+PackageName: hotshot
+PackageUrl: https://github.com/hivecommons/hotshot
+Moniker: hotshot
+License: Apache-2.0
+LicenseUrl: https://github.com/hivecommons/hotshot/blob/main/LICENSE
+ShortDescription: Take a screenshot, and it lands in your terminal.
+Description: Take a screenshot and it lands in your terminal — hotshot injects it into the terminal you were using, for AI coding assistants like Claude Code, GitHub Copilot CLI, aider, OpenCode and Gemini CLI. The winget package installs the Windows capture script and a hotshot command that captures into the terminal it runs in.
+Tags:
+- screenshot
+- terminal
+- clipboard
+- ai
+- cli
+Installers:
+- Architecture: neutral
+  InstallerType: zip
+  NestedInstallerType: portable
+  NestedInstallerFiles:
+  - RelativeFilePath: hotshot.cmd
+    PortableCommandAlias: hotshot
+  InstallerUrl: {{INSTALLER_URL}}
+  InstallerSha256: {{SHA256}}
+  UpgradeBehavior: uninstallPrevious
+ManifestType: singleton
+ManifestVersion: 1.28.0

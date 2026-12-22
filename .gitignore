@@ -1,5 +1,6 @@
 .build/
 .swiftpm/
+dist/
 Package.resolved
 *.xcodeproj
 *.xcworkspace

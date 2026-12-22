@@ -18,8 +18,13 @@ the macOS app, Linux script, and Windows helper.
 ## Near term
 
 1. **Package distribution:** extend first-class install paths beyond Homebrew
-   on macOS, documenting follow-on candidates such as winget and distro
-   packages.
+   on macOS. The next channel is **winget**: the Windows ZIP release asset
+   and manifest tooling live in [`packaging/`](packaging/), with the release
+   procedure tracked in [`packaging/README.md`](packaging/README.md); what
+   remains is publishing the asset on a release and submitting the manifest
+   to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)
+   (maintainer steps). Distro packages for Linux remain a follow-on
+   candidate.
 2. **Cross-platform parity (consistent behavior):** keep Linux Wayland/X11
    (Linux display systems) and Windows behavior aligned
    with macOS for clipboard modes, typed injection, warning paths, and safe

@@ -4,6 +4,11 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- Windows: `hotshot.cmd` triggers a capture into the terminal it runs in, as an alternative to the Start Menu hotkey (#408).
+- Packaging: `packaging/` builds a versioned Windows ZIP release asset (`packaging/windows.ps1`) and renders the winget manifest for it (`packaging/winget.ps1`), with the release and winget submission procedure tracked in `packaging/README.md` — the groundwork for the roadmap's package-distribution item (#408).
+
 ### Fixed
 
 - macOS: when the screenshot folder cannot be opened, `ERROR watcher.open_failed` is now logged once per folder instead of every 30 s (with a `watcher.stopped` line each time) for as long as the app runs; `watcher.stopped` is now only logged when a live watch is dropped (#401).

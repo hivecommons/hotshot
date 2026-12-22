@@ -84,7 +84,13 @@ powershell -ExecutionPolicy Bypass -File .\hotshot-capture.ps1
 ```
 
 Optionally append `-NoType` to save and copy without typing, or `-Dir C:\shots`
-to choose a destination folder.
+to choose a destination folder. The same two arguments are passed through by
+`hotshot.cmd`, which triggers a capture from the terminal itself instead of
+the global hotkey: run it from the `windows` folder of a checkout or release
+zip — the terminal it runs in is the focused window, so it becomes the
+injection target, exactly as if you had pressed the hotkey while it was
+focused. (The winget package exposes the same file as the `hotshot` command;
+[packaging/README.md](../packaging/README.md) tracks that submission's status.)
 
 ## Parity notes
 

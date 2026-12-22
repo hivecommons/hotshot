@@ -110,11 +110,15 @@ to choose a destination folder.
 
 ## Logging
 
-Diagnostics are written as stable event names and severities and normally
-omit the screenshot directory, filenames, and other local values — matching
-the macOS app. Because the Start Menu shortcut and the AutoHotkey binding
-launch the script with a hidden window (its `stderr` is unreachable), every
-diagnostic and fatal line is also mirrored to a size-capped per-user log at
+Diagnostics are written to `stderr` as stable event names and severities and
+normally omit the screenshot directory, filenames, and other local values —
+matching the macOS app. Every run also logs two INFO events —
+`terminal.cli_detected` (the detected CLI, so the chosen path format leaves a
+greppable line) and `injection.typed` (a typed injection was attempted),
+matching the macOS app's informational events. Because the Start Menu
+shortcut and the AutoHotkey binding launch the script with a hidden window
+(its `stderr` is unreachable), every diagnostic and fatal line is also
+mirrored to a size-capped per-user log at
 `%LOCALAPPDATA%\Hotshot\capture.log` (override the location with
 `HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`), so a failed
 capture can still be diagnosed after the fact. Set the

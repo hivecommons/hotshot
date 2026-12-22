@@ -90,10 +90,13 @@ $r.waitImage = Wait-HotshotClipboardImage -SequenceBefore 7 -Deadline (Get-Date)
 $r.waitExpired = $null -eq (Wait-HotshotClipboardImage -SequenceBefore 7 -Deadline (Get-Date).AddMinutes(-1) -Sleep { })
 
 $sent = New-Object System.Collections.ArrayList
+$info = New-Object System.Collections.ArrayList
 $hwnd = [IntPtr]42
 Invoke-HotshotInjection -Text '[C:\a+b.png] ' -TerminalHandle $hwnd -ShotPath 'C:\a+b.png' `
-    -SetForeground { param($h) $true } -GetForeground { [IntPtr]42 } -SendKeys { param($k) [void]$sent.Add($k) } -Sleep { }
+    -SetForeground { param($h) $true } -GetForeground { [IntPtr]42 } -SendKeys { param($k) [void]$sent.Add($k) } -Sleep { } `
+    -WriteInfo { param($l) [void]$info.Add($l) }
 $r.injected = @($sent) -join '|'
+$r.injectInfo = @($info) -join '|'
 Invoke-HotshotInjection -Text '[C:\a.png] ' -TerminalHandle $hwnd -ShotPath 'C:\a.png' -WarningVariable focusWarnings `
     -SetForeground { param($h) $false } -GetForeground { [IntPtr]7 } -SendKeys { param($k) [void]$sent.Add($k) } -Sleep { }
 $r.focusLost = @($focusWarnings | ForEach-Object { "$_" }) -join '|'
@@ -144,6 +147,11 @@ function New-HotshotClipboardDataObject { param([object]$Image, [string]$ShotPat
 function Set-HotshotClipboardDataObject { param([object]$DataObject) Write-StubCall 'Set-HotshotClipboardDataObject' }
 function Get-TargetCli { param([uint32]$RootPid) Write-StubCall 'Get-TargetCli'; return 'claude' }
 function Get-HotshotTypedText { param([string]$ShotPath, [string]$Cli) Write-StubCall 'Get-HotshotTypedText'; return "[$ShotPath] " }
+function Format-HotshotDiagnostic {
+    param([Parameter(Mandatory)] [string]$Severity, [Parameter(Mandatory)] [string]$Event, [string]$Detail)
+    if ($Detail) { return "hotshot [$Severity] ${Event}: $Detail" }
+    return "hotshot [$Severity] $Event"
+}
 function Invoke-HotshotInjection {
     param([string]$Text, [IntPtr]$TerminalHandle, [switch]$NoType, [string]$ShotPath)
     Write-StubCall 'Invoke-HotshotInjection'
@@ -160,7 +168,7 @@ function Add-HotshotDiagnosticLog {
 }
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog
+    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog, Format-HotshotDiagnostic
 '@
 
     # Driver for the entry script: shadows Start-Process (functions win over
@@ -270,6 +278,15 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got.injectedAfterFocusLost | Should -Be 1
         }
 
+        It 'logs the injection.typed INFO event exactly as the pwsh host does' {
+            $script:Got.injectInfo | Should -Be 'hotshot [INFO] injection.typed'
+            $info = New-Object System.Collections.ArrayList
+            Invoke-HotshotInjection -Text '[C:\a+b.png] ' -TerminalHandle ([IntPtr]42) -ShotPath 'C:\a+b.png' `
+                -SetForeground { param($h) $true } -GetForeground { [IntPtr]42 } -SendKeys { } -Sleep { } `
+                -WriteInfo { param($l) [void]$info.Add($l) }
+            $script:Got.injectInfo | Should -Be (@($info) -join '|')
+        }
+
         It 'warns with redacted paths for refused text and for a missing terminal' {
             $script:Got.metaRefused | Should -Match 'injection\.shell_metachars_refused'
             $script:Got.metaRefused | Should -Match 'path=<redacted>'
@@ -321,7 +338,7 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             Read-StubCallLog | Should -Be @(
                 'Start-Process:ms-screenclip:', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save',
                 'New-HotshotClipboardDataObject', 'Set-HotshotClipboardDataObject',
-                'Get-TargetCli', 'Get-HotshotTypedText', 'Invoke-HotshotInjection', "typed:[$script:ExpectedShot] "
+                'Get-TargetCli', 'Add-HotshotDiagnosticLog', 'Get-HotshotTypedText', 'Invoke-HotshotInjection', "typed:[$script:ExpectedShot] "
             )
         }
 

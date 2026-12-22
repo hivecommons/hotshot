@@ -137,9 +137,13 @@ if only typing fails, read [focus tracking](#parity-notes) and [Logging](#loggin
 Diagnostics go to `stderr` as stable event names and severities (e.g.
 `hotshot [WARN] injection.control_chars_refused`) and normally omit the
 screenshot directory, filenames, and other local values — matching the macOS
-app. Because the documented primary launch mode is a global hotkey, which gives
-the process no terminal, every diagnostic and fatal line is also mirrored to a
-size-capped per-user log at `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log`
+app. Every run also logs two INFO events — `terminal.cli_detected` (the
+detected CLI, so the chosen path format leaves a greppable line) and
+`injection.typed` (a typed injection was attempted), matching the macOS app's
+informational events. Because the documented primary launch mode is a global
+hotkey, which gives the process no terminal, every diagnostic and fatal line
+is also mirrored to a size-capped per-user log at
+`${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log`
 (override the location with `HOTSHOT_LOG_FILE` and the cap with
 `HOTSHOT_LOG_MAX_BYTES`), so a failed capture can still be diagnosed after the
 fact. Set `HOTSHOT_VERBOSE_LOGGING=1` before running `hotshot-capture.sh` to

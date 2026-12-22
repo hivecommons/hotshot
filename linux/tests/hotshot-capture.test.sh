@@ -441,11 +441,17 @@ check "e2e claude: screenshot file created and echoed" $ok
 assert_eq "e2e claude: typed bracketed path" "[$shot] " "$(cat "$TYPELOG")"
 grep -q -- "-t image/png -i $shot" "$CLIPLOG"
 check "e2e claude: clipboard loaded via xclip image/png" $?
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=claude" "$TMP/e2e.err"
+check "e2e claude: CLI detection result logged as INFO" $?
+grep -q "hotshot \[INFO\] injection.typed$" "$TMP/e2e.err"
+check "e2e claude: typed-injection attempt logged as INFO" $?
 
 # Focused terminal runs gemini -> @path typed.
 root="$(spawn_tree gemini)"
-shot="$(run_e2e "$root" --full 2>"$TMP/e2e.err")"
+shot="$(run_e2e "$root" --full 2>"$TMP/e2e-gemini.err")"
 assert_eq "e2e gemini: typed @path" "@$shot " "$(cat "$TYPELOG")"
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=gemini" "$TMP/e2e-gemini.err"
+check "e2e gemini: CLI detection result logged as INFO" $?
 
 # Relative / ~ directories are typed as absolute paths (issue #190).
 root="$(spawn_tree claude)"
@@ -460,26 +466,34 @@ assert_eq "e2e bare ~ --dir: typed path is rooted at HOME" "[$shot] " "$(cat "$T
 # Focused terminal runs copilot -> escaped bare path typed.
 root="$(spawn_tree copilot)"
 mkdir -p "$TMP/spaced dir"
-shot="$(run_e2e "$root" --full --dir "$TMP/spaced dir")"
+shot="$(run_e2e "$root" --full --dir "$TMP/spaced dir" 2>"$TMP/e2e-copilot.err")"
 rc=$?
 assert_eq "e2e copilot: exit 0" "0" "$rc"
 esc="$(shell_escape "$shot")"
 assert_eq "e2e copilot: typed escaped bare path (space escaped)" "$esc " "$(cat "$TYPELOG")"
 case "$(cat "$TYPELOG")" in *'\ '*) check "e2e copilot: space in dir actually escaped" 0 ;; *) check "e2e copilot: space in dir actually escaped" 1 ;; esac
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=plain" "$TMP/e2e-copilot.err"
+check "e2e copilot: CLI detection result logged as INFO (copilot -> plain form)" $?
 
 # Unknown CLI -> bracketed default.
-shot="$(run_e2e "$plain_root" --full)"
+shot="$(run_e2e "$plain_root" --full 2>"$TMP/e2e-unknown.err")"
 assert_eq "e2e unknown CLI: typed bracketed default" "[$shot] " "$(cat "$TYPELOG")"
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=unknown" "$TMP/e2e-unknown.err"
+check "e2e unknown CLI: detection fallback logged as INFO" $?
 
 # --no-type suppresses injection but still captures + clipboard.
 root="$(spawn_tree claude)"
-shot="$(run_e2e "$root" --full --no-type)"
+shot="$(run_e2e "$root" --full --no-type 2>"$TMP/e2e-notype.err")"
 rc=$?
 assert_eq "e2e --no-type: exit 0" "0" "$rc"
 ok=1; [ ! -e "$TYPELOG" ] && ok=0
 check "e2e --no-type: nothing typed" $ok
 ok=1; [ -s "$shot" ] && ok=0
 check "e2e --no-type: screenshot still created" $ok
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=claude" "$TMP/e2e-notype.err"
+check "e2e --no-type: CLI detection result still logged as INFO" $?
+! grep -q "injection.typed" "$TMP/e2e-notype.err"
+check "e2e --no-type: no typed-injection INFO event" $?
 
 # Control character in the directory -> capture + clipboard proceed, typing refused.
 root="$(spawn_tree claude)"
@@ -494,6 +508,8 @@ ok=1; [ ! -e "$TYPELOG" ] && ok=0
 check "e2e control-char dir: nothing typed" $ok
 grep -q "injection.control_chars_refused" "$TMP/e2e-ctrl.err"
 check "e2e control-char dir: refusal warning printed" $?
+! grep -q "injection.typed" "$TMP/e2e-ctrl.err"
+check "e2e control-char dir: no typed-injection INFO event (nothing attempted)" $?
 
 # Shell metacharacter in the directory -> bracketed path refused, capture proceeds.
 root="$(spawn_tree claude)"
@@ -507,6 +523,8 @@ ok=1; [ ! -e "$TYPELOG" ] && ok=0
 check "e2e metachar dir: nothing typed" $ok
 grep -q "injection.shell_metachars_refused" "$TMP/e2e-meta.err"
 check "e2e metachar dir: refusal warning printed" $?
+! grep -q "injection.typed" "$TMP/e2e-meta.err"
+check "e2e metachar dir: no typed-injection INFO event (nothing attempted)" $?
 grep -q -- "-t image/png -i $out" "$CLIPLOG"
 check "e2e metachar dir: clipboard still loaded" $?
 
@@ -695,6 +713,10 @@ check "e2e wayland claude: screenshot file created and echoed" $ok
 assert_eq "e2e wayland claude: typed bracketed path" "[$shot] " "$(cat "$TYPELOG")"
 grep -q -- "--type image/png" "$CLIPLOG"
 check "e2e wayland claude: clipboard loaded via wl-copy image/png" $?
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=claude" "$TMP/we2e.err"
+check "e2e wayland claude: CLI detection result logged as INFO" $?
+grep -q "hotshot \[INFO\] injection.typed$" "$TMP/we2e.err"
+check "e2e wayland claude: typed-injection attempt logged as INFO" $?
 
 # Focused sway window runs copilot -> escaped bare path typed.
 root="$(spawn_tree copilot)"
@@ -991,7 +1013,7 @@ rc=$?
 assert_eq "e2e copyq multi-format failure: exit 0" "0" "$rc"
 grep -qx -- "copy image/png -" "$COPYQLOG"
 check "e2e copyq multi-format failure: falls back to image-only entry" $?
-ok=1; [ ! -s "$TMP/cq.err" ] && ok=0
+ok=1; ! grep -q "WARN" "$TMP/cq.err" && ok=0
 check "e2e copyq multi-format failure: fallback success emits no warning" "$ok"
 
 # Both copyq copies fail -> warning on stderr, capture still succeeds.

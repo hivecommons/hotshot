@@ -35,6 +35,13 @@ Add-Type -Namespace Hotshot -Name Native -MemberDefinition @'
 
 function Fail([string]$msg) {
     Write-Error "hotshot: $msg" -ErrorAction Continue
+    # Both launchers hide this console (-WindowStyle Hidden from the Start
+    # Menu shortcut, "Hide" from hotshot.ahk), so the Write-Error text alone
+    # is never rendered anywhere. Surface the failure to the user the way the
+    # Linux port's die calls notify-send and the macOS app posts a user
+    # notification: a toast carrying the already-redacted message (#415). A
+    # notification failure only warns; it must not mask the exit below.
+    Show-HotshotFailureNotification -Message $msg
     exit 1
 }
 

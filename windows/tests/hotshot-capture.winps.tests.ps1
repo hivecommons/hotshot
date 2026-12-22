@@ -69,6 +69,7 @@ $r.redacted = Get-RedactedPath -Path 'C:\Shots\secret.png' -VerboseLogging $fals
 $r.revealed = Get-RedactedPath -Path 'C:\Shots\secret.png' -VerboseLogging $true
 $r.diag = Format-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' -Detail 'SetForegroundWindow=False'
 $r.diagNoDetail = Format-HotshotDiagnostic -Severity INFO -Event 'capture.saved'
+$r.toastXml = ConvertTo-HotshotToastXml -Message 'cannot save in <redacted> (& more)'
 $r.resolveTilde = Resolve-HotshotDirectory -Dir '~\shots'
 $r.resolveRelative = Resolve-HotshotDirectory -Dir 'rel\shots'
 $r.resolveAbsolute = Resolve-HotshotDirectory -Dir 'C:\Shots\..\Other\'
@@ -138,9 +139,14 @@ function Invoke-HotshotInjection {
     Write-StubCall 'Invoke-HotshotInjection'
     Add-Content -Path $env:HOTSHOT_TEST_LOG -Value "typed:$Text"
 }
+function Show-HotshotFailureNotification {
+    param([string]$Message)
+    Write-StubCall 'Show-HotshotFailureNotification'
+    Add-Content -Path $env:HOTSHOT_TEST_LOG -Value "notify:$Message"
+}
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection
+    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification
 '@
 
     # Driver for the entry script: shadows Start-Process (functions win over
@@ -213,6 +219,11 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got.revealed | Should -Be 'C:\Shots\secret.png'
             $script:Got.diag | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=False'
             $script:Got.diagNoDetail | Should -Be 'hotshot [INFO] capture.saved'
+        }
+
+        It 'builds the same toast XML as the pwsh host' {
+            $script:Got.toastXml | Should -Be (ConvertTo-HotshotToastXml -Message 'cannot save in <redacted> (& more)')
+            $script:Got.toastXml | Should -Be '<toast><visual><binding template="ToastGeneric"><text>hotshot</text><text>cannot save in &lt;redacted&gt; (&amp; more)</text></binding></visual></toast>'
         }
 
         It 'resolves ~, relative and absolute directories to the same full paths' {
@@ -295,7 +306,10 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $result.ExitCode | Should -Be 1
             $result.Stderr | Should -Match 'hotshot: capture cancelled or timed out'
             Test-Path $script:ShotDir | Should -BeFalse
-            Read-StubCallLog | Should -Be @('Start-Process:ms-screenclip:', 'Wait-HotshotClipboardImage')
+            Read-StubCallLog | Should -Be @(
+                'Start-Process:ms-screenclip:', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification',
+                'notify:capture cancelled or timed out (no image appeared on the clipboard)'
+            )
         }
     }
 

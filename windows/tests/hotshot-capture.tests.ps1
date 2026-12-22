@@ -1,5 +1,17 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'HotshotCapture.psm1') -Force
+    # The module functions mirror diagnostics into a local log (issue #414).
+    # Point the whole suite at a temp file so no test writes to the real
+    # LOCALAPPDATA, and restore the original environment afterwards.
+    $script:SuiteLogDir = New-Item -ItemType Directory -Force -Path (Join-Path ([IO.Path]::GetTempPath()) ('hotshot-tests-' + [guid]::NewGuid()))
+    $script:OrigLogFile = $env:HOTSHOT_LOG_FILE
+    $script:SuiteLogFile = Join-Path $script:SuiteLogDir 'capture.log'
+    $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
+}
+
+AfterAll {
+    if ($null -ne $script:OrigLogFile) { $env:HOTSHOT_LOG_FILE = $script:OrigLogFile } else { Remove-Item Env:HOTSHOT_LOG_FILE -ErrorAction SilentlyContinue }
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:SuiteLogDir
 }
 
 Describe 'Get-TargetCli' {
@@ -407,6 +419,132 @@ Describe 'Show-HotshotFailureNotification' {
 
         $script:Warnings.Count | Should -Be 1
         "$($script:Warnings[0])" | Should -Be 'hotshot [WARN] notify.user_failed: no desktop'
+    }
+
+    It 'mirrors the notify.user_failed warning to the local log (issue #414)' {
+        $script:NotifyLogFile = Join-Path $TestDrive ('notify-' + [guid]::NewGuid() + '.log')
+        $env:HOTSHOT_LOG_FILE = $script:NotifyLogFile
+        try {
+            Show-HotshotFailureNotification -Message 'capture failed' `
+                -ShowToast { param($m) throw 'no WinRT projection' } `
+                -ShowFallback { param($m) throw 'no desktop' } -WarningAction SilentlyContinue
+        } finally {
+            $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
+        }
+
+        (Get-Content -LiteralPath $script:NotifyLogFile) | Should -Be 'hotshot [WARN] notify.user_failed: no desktop'
+    }
+}
+
+# Issue #414: the shortcut and hotshot.ahk launch the capture script with a
+# hidden window, so diagnostics must also land in a bounded local log.
+Describe 'Get-HotshotLogPath' {
+    BeforeEach {
+        $script:OrigLocalAppData = $env:LOCALAPPDATA
+    }
+
+    AfterEach {
+        $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
+        if ($null -ne $script:OrigLocalAppData) { $env:LOCALAPPDATA = $script:OrigLocalAppData } else { Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue }
+    }
+
+    It 'prefers an explicit HOTSHOT_LOG_FILE' {
+        $env:HOTSHOT_LOG_FILE = 'X:\Elsewhere\hotshot.log'
+        Get-HotshotLogPath | Should -Be 'X:\Elsewhere\hotshot.log'
+    }
+
+    It 'defaults to LOCALAPPDATA\Hotshot\capture.log' {
+        Remove-Item Env:HOTSHOT_LOG_FILE -ErrorAction SilentlyContinue
+        $env:LOCALAPPDATA = 'C:\Users\u\AppData\Local'
+        Get-HotshotLogPath | Should -Be 'C:\Users\u\AppData\Local\Hotshot\capture.log'
+    }
+
+    It 'returns nothing when neither HOTSHOT_LOG_FILE nor LOCALAPPDATA is set' {
+        Remove-Item Env:HOTSHOT_LOG_FILE -ErrorAction SilentlyContinue
+        Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue
+        Get-HotshotLogPath | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Add-HotshotDiagnosticLog' {
+    BeforeEach {
+        $script:OrigLocalAppData = $env:LOCALAPPDATA
+        $script:LogDir = Join-Path $TestDrive ('log-' + [guid]::NewGuid())
+        $script:LogFile = Join-Path $script:LogDir 'nested\capture.log'
+        $env:HOTSHOT_LOG_FILE = $script:LogFile
+    }
+
+    AfterEach {
+        $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
+        if ($null -ne $script:OrigLocalAppData) { $env:LOCALAPPDATA = $script:OrigLocalAppData } else { Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue }
+        Remove-Item Env:HOTSHOT_LOG_MAX_BYTES -ErrorAction SilentlyContinue
+    }
+
+    It 'appends the line verbatim and creates the folder' {
+        Add-HotshotDiagnosticLog -Line 'hotshot [WARN] injection.focus_lost'
+
+        Test-Path -LiteralPath $script:LogFile | Should -BeTrue
+        (Get-Content -LiteralPath $script:LogFile) | Should -Be 'hotshot [WARN] injection.focus_lost'
+    }
+
+    It 'keeps only the newest half of the log once it outgrows the cap' {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $script:LogFile) -Force | Out-Null
+        [System.IO.File]::WriteAllText($script:LogFile, '0123456789ABCDEFGH' + "`r`n")
+        Add-HotshotDiagnosticLog -Line 'IJK' -MaxBytes 10
+
+        # 20 existing bytes + 5 appended > 10 -> only the last 5 bytes remain.
+        (Get-Item -LiteralPath $script:LogFile).Length | Should -Be 5
+        (Get-Content -LiteralPath $script:LogFile) | Should -Be 'IJK'
+    }
+
+    It 'honours a numeric HOTSHOT_LOG_MAX_BYTES override' {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $script:LogFile) -Force | Out-Null
+        [System.IO.File]::WriteAllText($script:LogFile, '0123456789ABCDEFGH' + "`r`n")
+        $env:HOTSHOT_LOG_MAX_BYTES = '10'
+        Add-HotshotDiagnosticLog -Line 'IJK'
+
+        (Get-Item -LiteralPath $script:LogFile).Length | Should -Be 5
+    }
+
+    It 'ignores a non-numeric HOTSHOT_LOG_MAX_BYTES instead of failing the capture' {
+        $env:HOTSHOT_LOG_MAX_BYTES = 'not-a-number'
+        { Add-HotshotDiagnosticLog -Line 'hotshot [INFO] watcher.started' } | Should -Not -Throw
+        Test-Path -LiteralPath $script:LogFile | Should -BeTrue
+    }
+
+    It 'never throws when the sink cannot be created' {
+        $blocker = Join-Path $TestDrive 'blocker.log'
+        Set-Content -LiteralPath $blocker -Value 'a file, not a folder'
+        $env:HOTSHOT_LOG_FILE = Join-Path $blocker 'sub\capture.log'
+
+        { Add-HotshotDiagnosticLog -Line 'hotshot [WARN] clipboard.save_failed' } | Should -Not -Throw
+    }
+
+    It 'writes nothing when no log path is available' {
+        Remove-Item Env:HOTSHOT_LOG_FILE -ErrorAction SilentlyContinue
+        Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue
+
+        { Add-HotshotDiagnosticLog -Line 'hotshot [WARN] clipboard.save_failed' } | Should -Not -Throw
+        Test-Path -LiteralPath $script:LogFile | Should -BeFalse
+    }
+}
+
+Describe 'Write-HotshotDiagnostic' {
+    BeforeEach {
+        $script:LogFile = Join-Path $TestDrive ('mirror-' + [guid]::NewGuid() + '.log')
+        $env:HOTSHOT_LOG_FILE = $script:LogFile
+    }
+
+    AfterEach {
+        $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
+    }
+
+    It 'warns with the formatted line and mirrors it to the local log' {
+        Write-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' -Detail 'SetForegroundWindow=False' `
+            -WarningVariable w -WarningAction SilentlyContinue
+
+        "$($w[0])" | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=False'
+        (Get-Content -LiteralPath $script:LogFile) | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=False'
     }
 }
 

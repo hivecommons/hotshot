@@ -112,9 +112,15 @@ to choose a destination folder.
 
 Diagnostics are written as stable event names and severities and normally
 omit the screenshot directory, filenames, and other local values — matching
-the macOS app. Set the `HOTSHOT_VERBOSE_LOGGING=1` environment variable
-before running `hotshot-capture.ps1` to include the redacted values for
-local debugging. This stays local only; no telemetry is sent anywhere.
+the macOS app. Because the Start Menu shortcut and the AutoHotkey binding
+launch the script with a hidden window (its `stderr` is unreachable), every
+diagnostic and fatal line is also mirrored to a size-capped per-user log at
+`%LOCALAPPDATA%\Hotshot\capture.log` (override the location with
+`HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`), so a failed
+capture can still be diagnosed after the fact. Set the
+`HOTSHOT_VERBOSE_LOGGING=1` environment variable before running
+`hotshot-capture.ps1` to include the redacted values for local debugging.
+This stays local only; no telemetry is sent anywhere.
 
 A fatal capture failure (a dismissed or timed-out Snipping overlay, a
 screenshot folder that cannot be created or written to) also raises a

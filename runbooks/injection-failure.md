@@ -7,7 +7,7 @@ User impact: the screenshot is taken, but its path (or image paste) never appear
 Diagnostics are stable event names and severities. Set `HOTSHOT_VERBOSE_LOGGING=1` before launching to include redacted values.
 
 - macOS: quit hotshot, run `HOTSHOT_VERBOSE_LOGGING=1 .build/release/hotshot` from a terminal (or watch Console.app, filter on `Hotshot`).
-- Linux / Windows: set the variable before running `hotshot-capture.sh` / `hotshot-capture.ps1`; events go to `stderr`.
+- Linux / Windows: set the variable before running `hotshot-capture.sh` / `hotshot-capture.ps1`; events go to `stderr` and are mirrored to a bounded per-user log — `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows (override the location with `HOTSHOT_LOG_FILE` and the size cap with `HOTSHOT_LOG_MAX_BYTES`). A hotkey-launched capture has no terminal, so after a failed run read the last lines of that log instead of re-running from a terminal.
 
 ## 2. Match the last event to a cause
 
@@ -27,7 +27,7 @@ Diagnostics are stable event names and severities. Set `HOTSHOT_VERBOSE_LOGGING=
 | `injection.focus_lost` (warn) | The terminal could not be brought back to the front after the capture (X11 and Windows), a different window held focus once the capture finished (Wayland on sway/hyprland), or the tracked terminal was not frontmost when the System Events keystrokes were about to be sent (macOS, every terminal except iTerm2), so nothing was typed. The screenshot is saved and on the clipboard. | Paste manually. Keep the terminal focused and avoid switching windows while selecting the region or while the capture is being delivered. |
 | `injection.no_foreground_terminal` (warn, Windows) | No terminal window was focused when the hotkey was pressed. | Press the hotkey while the target terminal is focused. |
 | `injection.sendkeys_failed` (warn, Windows) | SendKeys threw while typing the path. | Check the logged detail (for example access denied when the terminal runs elevated); run hotshot at the same privilege level as the terminal. |
-| `notify.user_failed` (warn, Windows) | hotshot could not surface a fatal capture failure to the user: the toast APIs were unavailable and the message-box fallback failed too. | The fatal `hotshot: <message>` line went only to the hidden console. Run `hotshot-capture.ps1` once from a terminal to read it, then match it in the capture-script table below. |
+| `notify.user_failed` (warn, Windows) | hotshot could not surface a fatal capture failure to the user: the toast APIs were unavailable and the message-box fallback failed too. | The fatal `hotshot: <message>` line (and this warning) are mirrored to the capture log named in section 1. Read the last lines of that log, then match the message in the capture-script table below. |
 | `injection.ydotool_failed` (warn, Wayland) | `ydotool` could not type the path. | Start the `ydotoold` daemon and confirm the user can access its socket. |
 | `injection.tool_missing`, `clipboard.tool_missing` (warn, Linux) | The typing or clipboard helper named in the detail is not installed. | Install the tool named in the message (`xdotool`, `wtype` or `ydotool`; `xclip` or `wl-clipboard`). |
 | `injection.xdotool_failed`, `injection.wtype_failed` (Linux) | Typed injection tool failed. | Verify `xdotool` (X11) or `wtype` (wlroots) is installed and matches the session type (`echo $XDG_SESSION_TYPE`). |
@@ -41,7 +41,7 @@ On macOS, if no event is logged at all, hotshot is probably not running: relaunc
 
 ### Capture script stopped with a `hotshot:` message (Linux, Windows)
 
-These lines have no event name and stop the run, so nothing reaches the terminal or the clipboard. On Linux the message is also shown as a desktop notification when `notify-send` is installed; on Windows it is also raised as a toast notification (or a message box when toasts are unavailable). When the script is started from a hotkey, run it once from a terminal to see the message. The folder is shown as `<redacted>` unless `HOTSHOT_VERBOSE_LOGGING=1` is set.
+These lines have no event name and stop the run, so nothing reaches the terminal or the clipboard. On Linux the message is also shown as a desktop notification when `notify-send` is installed; on Windows it is also raised as a toast notification (or a message box when toasts are unavailable). When the script is started from a hotkey, read the message from the capture log named in section 1 — every fatal line is mirrored there verbatim, so the failed run can be triaged after the fact. The folder is shown as `<redacted>` unless `HOTSHOT_VERBOSE_LOGGING=1` is set.
 
 | Message | Meaning | Action |
 |---|---|---|

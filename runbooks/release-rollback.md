@@ -2,6 +2,8 @@
 
 hotshot is built from source on each machine (`swift build -c release`, or `scripts/bundle.sh` for an app bundle). Releases are tagged `v`-prefixed semver versions (starting at v0.1.0) on GitHub, but there is no auto-updater and no published binary, so a bad change only reaches a machine when its user pulls and rebuilds. Rolling back means checking out the previous tag (or, between releases, an earlier commit) and reinstalling it on that machine.
 
+Releases are cut automatically: when a release-notes PR merges (entries move from `[Unreleased]` into a new version section of `CHANGELOG.md`), the Release workflow tags that commit, publishes the GitHub Release, and opens the Homebrew tap formula bump PR (see CONTRIBUTING.md, "Releases"). To pull back a bad release, delete the GitHub Release and the tag (`git push origin :refs/tags/vX.Y.Z`), fix forward on `main`, and merge a new release-notes PR to cut the next release; the tap formula only ever pins tags that exist.
+
 ## Detect
 
 - After a pull and rebuild, the symptoms in [injection-failure.md](injection-failure.md) appear: screenshots are captured but nothing lands in the terminal, or diagnostics such as `watcher.open_failed` or `applescript.error` appear that did not before.

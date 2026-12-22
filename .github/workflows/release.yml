@@ -1,0 +1,46 @@
+name: Release
+
+# The release trigger is the merge of a release-notes PR: entries move from
+# [Unreleased] in CHANGELOG.md into a new `## [X.Y.Z] - YYYY-MM-DD` section
+# (see CONTRIBUTING.md, "Releases"). scripts/release.sh cut tags that
+# section's commit, publishes the GitHub Release, and scripts/release.sh tap
+# opens the Homebrew formula bump PR on hivecommons/homebrew-hive. Both are
+# idempotent, so the workflow also no-ops after any other CHANGELOG.md
+# merge; workflow_dispatch re-runs it on demand.
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag, release, bump the Homebrew tap
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the tag lands on the commit that introduced the
+          # released CHANGELOG.md section, found with git log -S.
+          fetch-depth: 0
+      - name: Tag and publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release.sh cut
+      - name: Open the Homebrew tap bump PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A token that can push branches and open PRs on
+          # hivecommons/homebrew-hive (the hotshot GITHUB_TOKEN cannot write
+          # cross-repo). Until the secret exists this step is a documented
+          # no-op and the tap's weekly check files its tracking issue.
+          HOTSHOT_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: bash scripts/release.sh tap

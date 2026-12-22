@@ -7,7 +7,8 @@
 # A line counts as covered when BASH_SOURCE:LINENO appears in the trace.
 #
 # Floors (percent) are overridable: HOTSHOT_FLOOR_CAPTURE, HOTSHOT_FLOOR_INSTALL,
-# HOTSHOT_FLOOR_BUNDLE, HOTSHOT_FLOOR_SMOKE, HOTSHOT_FLOOR_RUNBOOK_EVENTS.
+# HOTSHOT_FLOOR_BUNDLE, HOTSHOT_FLOOR_SMOKE, HOTSHOT_FLOOR_RUNBOOK_EVENTS,
+# HOTSHOT_FLOOR_RELEASE.
 #
 # Also fails when a shell script escapes the gates: every *.sh in the repo
 # must be in SUITES (test suites) or GATED (scripts with a floor), and on
@@ -22,6 +23,7 @@ FLOOR_INSTALL="${HOTSHOT_FLOOR_INSTALL:-95}"
 FLOOR_BUNDLE="${HOTSHOT_FLOOR_BUNDLE:-95}"
 FLOOR_SMOKE="${HOTSHOT_FLOOR_SMOKE:-95}"
 FLOOR_RUNBOOK_EVENTS="${HOTSHOT_FLOOR_RUNBOOK_EVENTS:-95}"
+FLOOR_RELEASE="${HOTSHOT_FLOOR_RELEASE:-95}"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -76,6 +78,7 @@ SUITES=(
     scripts/tests/bundle.test.sh
     scripts/tests/smoke.test.sh
     scripts/tests/runbook-events.test.sh
+    scripts/tests/release.test.sh
 )
 GATED=(
     "linux/hotshot-capture.sh $FLOOR_CAPTURE"
@@ -83,6 +86,7 @@ GATED=(
     "scripts/bundle.sh $FLOOR_BUNDLE"
     "scripts/smoke.sh $FLOOR_SMOKE"
     "scripts/runbook-events.sh $FLOOR_RUNBOOK_EVENTS"
+    "scripts/release.sh $FLOOR_RELEASE"
 )
 
 for suite in "${SUITES[@]}"; do

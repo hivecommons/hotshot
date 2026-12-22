@@ -4,6 +4,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- Release automation: the merge of a release-notes PR (entries moved from `[Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section) now tags `vX.Y.Z` at the commit that introduced the section, publishes the GitHub Release from the section text, and opens the Homebrew tap formula bump PR, so tagged releases no longer lag behind `main` until someone notices (#405).
+
 ### Fixed
 
 - Windows: a fatal capture failure (a dismissed or timed-out Snipping overlay, a screenshot folder that cannot be created, reserved in, or saved to) now raises a toast notification carrying the already-redacted `hotshot:` message, falling back to a message box where toast APIs are unavailable, so it no longer reaches only the hidden console window that the Start Menu shortcut and `hotshot.ahk` launch (#415).

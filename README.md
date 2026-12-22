@@ -83,7 +83,7 @@ bash scripts/build.sh
 sudo cp .build/release/hotshot /usr/local/bin/
 ```
 
-`scripts/build.sh` is a release build with the `git describe` version stamped into the binary, so the launch diagnostic names the build (`version dev` means a plain `swift build -c release`, which stamps nothing).
+`scripts/build.sh` is a release build with the `git describe` version stamped into the binary, so the launch diagnostic names the build (`version dev` means a plain `swift build -c release`, which stamps nothing). Tags older than the first release that carries `scripts/build.sh` (v0.2.2 and earlier) do not have the script: on those, build with `swift build -c release` instead.
 
 ### Run it
 

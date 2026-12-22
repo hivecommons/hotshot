@@ -18,9 +18,10 @@ final class LaunchDiagnosticsTests: XCTestCase {
 
     func testAppLaunchedDetailReportsBuildVersion() throws {
         let source = try String(contentsOf: Self.mainSwiftURL, encoding: .utf8)
-        XCTAssertTrue(
-            source.contains(
-                #"diag("app.launched", path: screenshotDir, detail: "version \(HOTSHOT_BUILD_VERSION)")"#),
+        let pattern = #"diag\(\s*"app\.launched"[^)]*detail:\s*"[^"]*\\\(HOTSHOT_BUILD_VERSION\)"#
+        let regex = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
+        XCTAssertNotNil(
+            regex.firstMatch(in: source, range: NSRange(source.startIndex..., in: source)),
             "expected the app.launched diagnostic in Sources/hotshot/main.swift to carry HOTSHOT_BUILD_VERSION in its detail; without it a binary install cannot be verified from the log")
     }
 }

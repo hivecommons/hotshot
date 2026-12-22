@@ -203,6 +203,22 @@ if grep -q "^swift " "$LOG"; then check "no literal: build not invoked" 1; else 
 assert_contains "no literal: names the missing literal" "HOTSHOT_BUILD_VERSION" "$out"
 
 # ==============================================================================
+# a tag with characters unsafe for the Swift literal / sed is refused
+# ==============================================================================
+PROJ6="$TMP/proj-badtag"
+make_project "$PROJ6"
+git_in "$PROJ6" init -q
+git_in "$PROJ6" add -A
+git_in "$PROJ6" commit -q -m initial
+git_in "$PROJ6" tag 'v1&2'
+: >"$LOG"
+out="$(run_build "$PROJ6" 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "unsafe tag: non-zero exit" 0; else check "unsafe tag: non-zero exit" 1; fi
+if grep -q "^swift " "$LOG"; then check "unsafe tag: build not invoked" 1; else check "unsafe tag: build not invoked" 0; fi
+assert_eq "unsafe tag: placeholder untouched" "dev" "$(version_literal "$PROJ6/Sources/HotshotCore/BuildVersion.swift")"
+
+# ==============================================================================
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

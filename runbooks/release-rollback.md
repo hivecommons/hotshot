@@ -17,7 +17,7 @@ hotshot is built from source on each machine (`scripts/build.sh`, or `scripts/bu
    git checkout <previous-tag>   # e.g. v0.1.0; or <good-sha> between releases
    bash scripts/build.sh
    ```
-   `scripts/build.sh` is `swift build -c release` with the `git describe` version stamped into the binary (the placeholder is restored after the build, so the checkout stays clean). A plain `swift build -c release` also works, but that binary reports `version dev` in the Verify step below.
+   `scripts/build.sh` is `swift build -c release` with the `git describe` version stamped into the binary (the placeholder is restored after the build, so the checkout stays clean). A plain `swift build -c release` also works, but that binary reports `version dev` in the Verify step below. Tags older than the first release that carries `scripts/build.sh` (v0.2.2 and earlier) do not have the script, so on those use `swift build -c release`.
 3. Reinstall it, matching how it was installed originally:
    - Binary: `sudo cp .build/release/hotshot /usr/local/bin/`
    - App bundle: `scripts/bundle.sh --install` (stops any running instance, replaces `/Applications/Hotshot.app`, relaunches)

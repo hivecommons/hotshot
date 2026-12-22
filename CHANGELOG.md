@@ -8,6 +8,9 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 - Linux / Windows: diagnostics and fatal `hotshot:` messages are now mirrored, best-effort, into a size-capped per-user log (`${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows; override the location with `HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`), because the documented primary launch mode is a global hotkey whose hidden window makes `stderr` unreachable — so a failed hotkey capture can be triaged after the fact instead of only from a terminal re-run. Every mirrored line keeps its existing redaction and a broken sink never fails the capture (#414).
 - Windows: releases now carry a per-user MSI (`hotshot-<version>-x64.msi`) built from `packaging/winget/` — it installs the capture scripts to `%LOCALAPPDATA%\Hotshot` and creates the Start Menu shortcut with the Ctrl+Alt+H hotkey, exactly like `windows/install.ps1`, no elevation needed — and a tag push builds and attaches it automatically. It is the installer artifact for the `HiveCommons.Hotshot` winget package, whose manifest is generated from the built MSI; CI builds, installs, major-upgrades and uninstalls the MSI so the packaging cannot rot (#422).
+- macOS: the `app.launched` diagnostic now ends with the build version, e.g. `Hotshot [INFO] app.launched: <redacted>, version 0.2.1`, so a binary built with `scripts/build.sh` or `scripts/bundle.sh`, with no Info.plist to read, can be verified from the log during a rollback; a plain `swift build` reports `version dev` (#413).
+- Build: `scripts/build.sh` is a release build with the `git describe` version stamped into the binary (the same string the app bundle's Info.plist records as `CFBundleVersion`), restoring the committed placeholder afterwards so the checkout stays clean; `scripts/bundle.sh` builds through it, and a plain `swift build -c release` still works but reports `version dev` (#413).
+- Runbook: `runbooks/release-rollback.md` Verify (macOS) now words the binary-install check — `cmp "$(command -v hotshot)" .build/release/hotshot` from the good checkout, mirroring the Linux step — and names the version in the launch diagnostic (#413).
 
 ### Fixed
 
@@ -15,12 +18,6 @@ All notable changes to hotshot are documented in this file. The format is based 
 - Runbooks: `runbooks/injection-failure.md` now covers the AutoHotkey wrapper's `hotshot-capture.ps1 not found next to hotshot.ahk` popup — shown when `windows/hotshot.ahk` cannot find the capture script beside it, so the hotkey does nothing except pop up — which previously matched no runbook entry (#433).
 - Guard: `scripts/runbook-events.sh` now also extracts the fixed text of `MsgBox "..."` popups from `*.ahk` files and requires it in a runbook, so the hotkey wrapper's user-visible failure mode can no longer drift from the runbooks unseen (#433).
 - Linux / Windows: the capture scripts now log `INFO terminal.cli_detected` (the detected CLI, and so the path format chosen) and `INFO injection.typed` (a typed injection was attempted), matching the macOS app's informational events, so triaging a Linux or Windows report against `runbooks/injection-failure.md` no longer has to rely on the transient desktop notification as the only success signal (#416).
-
-### Added
-
-- macOS: the `app.launched` diagnostic now ends with the build version, e.g. `Hotshot [INFO] app.launched: <redacted>, version 0.2.1`, so any install mode — a bare binary with no Info.plist included — can be verified from the log during a rollback (#413).
-- Build: `scripts/build.sh` is a release build with the `git describe` version stamped into the binary (the same string the app bundle's Info.plist records as `CFBundleVersion`), restoring the committed placeholder afterwards so the checkout stays clean; `scripts/bundle.sh` builds through it, and a plain `swift build -c release` still works but reports `version dev` (#413).
-- Runbook: `runbooks/release-rollback.md` Verify (macOS) now covers binary installs — `cmp "$(command -v hotshot)" .build/release/hotshot` from the good checkout, mirroring the Linux step — and names the version in the launch diagnostic (#413).
 
 ## [0.2.2] - 2026-12-22
 

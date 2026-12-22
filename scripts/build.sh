@@ -36,6 +36,16 @@ restore_version
 # scripts/tests/ pin both scripts to the same value.
 VERSION="$(git -C "$PROJECT_DIR" describe --tags --always --dirty 2>/dev/null | sed 's/^v//')"
 [ -n "$VERSION" ] || VERSION="0.0.0"
+# The version is spliced into a Swift string literal through sed, so refuse
+# anything outside the characters a v-prefixed semver tag, `git describe`
+# suffix or `-dirty` can contain (quotes, `|`, `&` and backslashes would
+# corrupt or inject into the literal).
+case "$VERSION" in
+    *[!A-Za-z0-9._+-]*)
+        echo "FAIL: refusing to stamp unexpected version '$VERSION' (allowed: A-Za-z0-9._+-)" >&2
+        exit 1
+        ;;
+esac
 
 cleanup() {
     restore_version

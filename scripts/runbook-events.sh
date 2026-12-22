@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Check that every diagnostic event named in the runbooks is still emitted.
+# Check that every diagnostic event named in the runbooks is still emitted,
+# and that every event a source emits is named in a runbook.
 #
 # The runbooks (runbooks/*.md) describe log events as backticked
 # `category.event` names. Each one must appear as an event literal somewhere
 # in the platform sources, otherwise an operator following the runbook greps
-# for a line the binaries never write. Renaming an event in
-# Sources/HotshotCore/Diagnostics.swift, linux/hotshot-capture.sh or
-# windows/hotshot-capture.ps1 without touching the runbook is the drift this
-# guard catches.
+# for a line the binaries never write. And each event the sources emit must
+# be named in a runbook, otherwise an operator matching warning lines
+# against the runbook's event tables finds no entry for it. Renaming an
+# event in Sources/HotshotCore/Diagnostics.swift, linux/hotshot-capture.sh
+# or windows/hotshot-capture.ps1, or adding a new one without documenting
+# it, is the drift this guard catches.
 #
 # The Linux and Windows capture scripts also stop on fatal errors with a plain
 # `hotshot: <message>` line (`die` / `Fail`) and no event, so each of those
@@ -16,8 +19,9 @@
 # first interpolation (`$...`) or the first spaced em dash is required, so a
 # runbook can name a message without the redacted path or its install hint.
 #
-# Prints one `ok`/`MISSING` line per event and per fatal message and exits 1
-# if any are missing.
+# Prints one `ok`/`MISSING` line per runbook event and per fatal message, one
+# `MISSING` line per emitted event no runbook names, and exits 1 if any are
+# missing.
 #
 # Usage: bash scripts/runbook-events.sh [RUNBOOK_DIR SOURCE_DIR...]
 #   (defaults: runbooks Sources linux windows, relative to the repo root)
@@ -39,6 +43,13 @@ fi
 # runbook starts naming identifiers under it. Never add an emitted event
 # category (`app` is one): the check below fails if the list could hide one.
 REVERSE_DNS_TLDS="com org net io dev co uk de"
+# Quoted dotted literals the sources emit that are not diagnostic events:
+# CLI executable names, an AutoHotkey script name, macOS UTIs and an SF
+# Symbol name that happen to fit the event alphabet. The reverse check
+# (an event emitted by a source must be named in a runbook) skips them.
+# Add a literal here only when it is not an event; a real event belongs in
+# runbooks/injection-failure.md, not in this list.
+NON_EVENT_LITERALS="aider.exe camera.viewfinder claude.exe copilot.exe gemini.exe hotshot.ahk opencode.exe public.jpeg public.png public.tiff user32.dll"
 tld_alternation="${REVERSE_DNS_TLDS// /|}"
 
 # Event names are `<category>.<event>...` in lowercase snake_case; each segment
@@ -92,6 +103,24 @@ while IFS= read -r event; do
         status=1
     fi
 done <<<"$events"
+
+# Reverse direction: an event a source emits but no runbook names leaves an
+# operator triaging a failure with no entry to match, so every emitted event
+# must appear in the runbooks too. The same $emitted extraction feeds both
+# directions. Reverse-DNS identifiers are skipped exactly as on the runbook
+# side (the collision check above still refuses a two-segment token a
+# runbook names), and literals that merely fit the event alphabet without
+# being events are the NON_EVENT_LITERALS allowlist above.
+while IFS= read -r event; do
+    [ -n "$event" ] || continue
+    case " $NON_EVENT_LITERALS " in
+        *" $event "*) continue ;;
+    esac
+    grep -qE "^(${tld_alternation})\\." <<<"$event" && continue
+    grep -qxF "$event" <<<"$events" && continue
+    echo "MISSING $event (emitted by a source, named in no runbook)"
+    status=1
+done <<<"$emitted"
 
 # Fatal messages of the capture scripts: `die "..."` in bash, `Fail '...'` or
 # `Fail "..."` in PowerShell. Test directories are excluded as above. The em

@@ -6,6 +6,8 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Fixed
 
+- Guard: `scripts/runbook-events.sh` now also checks the reverse direction — every diagnostic event a source emits (`DiagnosticEvent` raw values, `log_event` names, `Format-HotshotDiagnostic` event literals) must be named in a runbook — so a newly emitted event can no longer ship with no runbook entry; quoted dotted literals that are not events (CLI file names, macOS UTIs, SF Symbol names) are skipped through an explicit `NON_EVENT_LITERALS` allowlist (#409).
+
 - macOS: when the screenshot folder cannot be opened, `ERROR watcher.open_failed` is now logged once per folder instead of every 30 s (with a `watcher.stopped` line each time) for as long as the app runs; `watcher.stopped` is now only logged when a live watch is dropped (#401).
 - macOS: a screenshot folder override stored with a leading `~` (e.g. `defaults write` with `~/Shots`) is now expanded once where it is read, so the folder created at launch is the real one instead of a literal `~` directory relative to the working directory (#399).
 - macOS: the menu's `Save to:` line is now refreshed each time the menu opens, so after the macOS screenshot location changes it no longer names the old folder while hotshot saves to and watches the new one.

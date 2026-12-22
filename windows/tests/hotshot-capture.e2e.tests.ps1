@@ -104,6 +104,12 @@ function Get-TargetCli {
     return $env:HOTSHOT_TEST_CLI
 }
 
+function Format-HotshotDiagnostic {
+    param([Parameter(Mandatory)] [string]$Severity, [Parameter(Mandatory)] [string]$Event, [string]$Detail)
+    if ($Detail) { return "hotshot [$Severity] ${Event}: $Detail" }
+    return "hotshot [$Severity] $Event"
+}
+
 function Get-HotshotTypedText {
     param([string]$ShotPath, [string]$Cli)
     Write-StubCall 'Get-HotshotTypedText' @{ ShotPath = $ShotPath; Cli = $Cli }
@@ -132,7 +138,7 @@ function Add-HotshotDiagnosticLog {
 
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     Get-HotshotVerboseLogging, Get-RedactedPath, New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog
+    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog, Format-HotshotDiagnostic
 '@
 
     # Defined in the child's top scope, so the script resolves Start-Process
@@ -261,8 +267,18 @@ Describe 'hotshot-capture.ps1' {
             $order | Should -Be @(
                 'Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save',
                 'New-HotshotClipboardDataObject', 'Set-HotshotClipboardDataObject',
-                'Get-TargetCli', 'Get-HotshotTypedText', 'Invoke-HotshotInjection'
+                'Get-TargetCli', 'Add-HotshotDiagnosticLog', 'Get-HotshotTypedText', 'Invoke-HotshotInjection'
             )
+        }
+
+        It 'logs the detected CLI as a terminal.cli_detected INFO event on stderr' {
+            $script:Result.Stderr | Should -Match 'hotshot \[INFO\] terminal\.cli_detected: cli=claude'
+        }
+
+        It 'mirrors the terminal.cli_detected INFO event to the local diagnostic log' {
+            $mirror = Get-StubCall 'Add-HotshotDiagnosticLog'
+            $mirror.Count | Should -Be 1
+            $mirror[0].Line | Should -Be 'hotshot [INFO] terminal.cli_detected: cli=claude'
         }
     }
 
@@ -271,6 +287,8 @@ Describe 'hotshot-capture.ps1' {
         $result.ExitCode | Should -Be 0 -Because $result.Stderr
         (Get-StubCall 'Get-HotshotTypedText')[0].Cli | Should -Be 'plain'
         (Get-StubCall 'Invoke-HotshotInjection')[0].Text | Should -Be "[typed:plain:$script:ExpectedShot] "
+        $result.Stderr | Should -Match 'hotshot \[INFO\] terminal\.cli_detected: cli=plain'
+        (Get-StubCall 'Add-HotshotDiagnosticLog')[0].Line | Should -Be 'hotshot [INFO] terminal.cli_detected: cli=plain'
     }
 
     It 'forwards -NoType to the injection step and still saves and prints the path' {

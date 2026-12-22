@@ -103,6 +103,14 @@ Set-HotshotClipboardDataObject -DataObject $dataObj
 
 # --- 3. CLI detection ----------------------------------------------------------
 $cli = Get-TargetCli $termPid
+# Parity with the macOS app's terminal.cli_detected: the detection result (and
+# so the path format chosen) leaves a greppable line on stderr instead of no
+# evidence at all. The CLI name is not sensitive; no terminal identifier is
+# included. Like every other diagnostic line it is also mirrored to the local
+# log (#414), because a hotkey launch hides stderr.
+$cliLine = Format-HotshotDiagnostic -Severity INFO -Event 'terminal.cli_detected' -Detail "cli=$cli"
+[Console]::Error.WriteLine($cliLine)
+Add-HotshotDiagnosticLog -Line $cliLine
 
 $text = Get-HotshotTypedText -ShotPath $shotPath -Cli $cli
 

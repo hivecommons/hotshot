@@ -379,6 +379,10 @@ classify_cli() { # $1 = root pid; echoes "claude" | "plain" | "gemini" | "unknow
 
 CLI="unknown"
 [ -n "$FOCUS_PID" ] && CLI="$(classify_cli "$FOCUS_PID")"
+# Parity with the macOS app's terminal.cli_detected: the detection result
+# (and so the path format chosen) leaves a greppable line instead of only a
+# transient desktop notification.
+log_event INFO terminal.cli_detected "cli=$CLI"
 
 # Backslash-escape the same special characters the macOS app escapes.
 shell_escape() {
@@ -439,6 +443,10 @@ esac
 
 # --- 4. typed injection ------------------------------------------------------
 if [ "$DO_TYPE" = 1 ]; then
+    # Parity with the macOS app's injection.ctrl_v: confirms an attempt was
+    # made, so a following focus_lost / tool_missing / tool-failed warning is
+    # distinguishable from "nothing was attempted".
+    log_event INFO injection.typed
     if [ "$SESSION" = "x11" ]; then
         if have xdotool; then
             # Never type into whatever window happens to be focused when the

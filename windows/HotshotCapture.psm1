@@ -431,7 +431,16 @@ function Invoke-HotshotInjection {
         [scriptblock]$SetForeground = { param($h) [Hotshot.Native]::SetForegroundWindow($h) },
         [scriptblock]$GetForeground = { [Hotshot.Native]::GetForegroundWindow() },
         [scriptblock]$SendKeys = { param($k) [System.Windows.Forms.SendKeys]::SendWait($k) },
-        [scriptblock]$Sleep = { Start-Sleep -Milliseconds 300 }
+        [scriptblock]$Sleep = { Start-Sleep -Milliseconds 300 },
+        # Info-level diagnostics go to stderr like the other events (the
+        # warning stream is reserved for WARN) and are mirrored to the local
+        # log like every other diagnostic line (#414); injectable for the
+        # Pester suite like every other collaborator.
+        [scriptblock]$WriteInfo = {
+            param([string]$Line)
+            [Console]::Error.WriteLine($Line)
+            Add-HotshotDiagnosticLog -Line $Line
+        }
     )
 
     $verboseLogging = Get-HotshotVerboseLogging
@@ -445,6 +454,10 @@ function Invoke-HotshotInjection {
         Write-HotshotDiagnostic -Severity WARN -Event $refusal `
             -Detail "path=$(Get-RedactedPath -Path $ShotPath -VerboseLogging $verboseLogging)"
     } elseif ($TerminalHandle -ne [IntPtr]::Zero) {
+        # Parity with the macOS app's injection.ctrl_v: confirms an attempt
+        # was made, so a following focus_lost / sendkeys_failed warning is
+        # distinguishable from "nothing was attempted".
+        & $WriteInfo (Format-HotshotDiagnostic -Severity INFO -Event 'injection.typed')
         $refocused = & $SetForeground $TerminalHandle
         & $Sleep
         # SetForegroundWindow can be refused (foreground lock, UIPI) and focus

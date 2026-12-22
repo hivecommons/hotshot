@@ -59,9 +59,9 @@ The optional AutoHotkey wrapper (`windows/hotshot.ahk`, see `windows/README.md`)
 |---|---|---|
 | `hotshot-capture.ps1 not found next to hotshot.ahk (<script path>)` | The wrapper found no `hotshot-capture.ps1` in its own folder (moved install, partial uninstall, or the wrapper run from a folder without the capture script), so the hotkey did nothing except show the popup. | Re-run `windows/install.ps1` so both files land in the same folder, or move the wrapper next to the installed `hotshot-capture.ps1` (by default `%LOCALAPPDATA%\Hotshot`). |
 
-### Informational events (macOS)
+### Informational events
 
-These info-level events show how far capture and injection progressed; they do not by themselves prove that anything appeared in the terminal. Match any following warning or error against the table above. Values such as terminal names and paths are redacted unless verbose logging is enabled.
+These info-level events show how far capture and injection progressed; they do not by themselves prove that anything appeared in the terminal. Match any following warning or error against the table above. Values such as terminal names and paths are redacted unless verbose logging is enabled. macOS emits all of the events below; the Linux and Windows capture scripts emit the capture-run subset (`terminal.cli_detected` and `injection.typed`).
 
 | Event | Meaning | Triage use |
 |---|---|---|
@@ -76,8 +76,9 @@ These info-level events show how far capture and injection progressed; they do n
 | `screenshot.inject_last` | The manual last-screenshot action found a target and a screenshot file and is about to inject its path. | The selected path is visible in verbose logs; inspect following injection events for the outcome. |
 | `watcher.stopped` | A live screenshot-folder watch was stopped or reset before starting again. Not logged when no watch was running (first start, or a retry of a folder that could not be opened). | Normal when watch mode is turned off or during a directory rebind. If no start follows, enable screenshot watch mode and check for an open failure. |
 | `watcher.new_files` | A debounced folder check found new screenshot filenames, before quarantine and age filtering. | Normal logs show a count; verbose logs add filenames. A nonzero count does not guarantee an injectable screenshot; check for skipped-file warnings. |
-| `terminal.cli_detected` | Path injection resolved the target CLI and its path format. | Check the logged CLI when the typed format is unexpected; a preceding tty warning means detection fell back to the bracketed default. |
+| `terminal.cli_detected` | Path injection resolved the target CLI and its path format (detail `cli=<name>`); emitted on macOS, Linux and Windows. On Linux and macOS a preceding `cli.detection_unavailable` warning means detection fell back to the bracketed default; Windows emits no such warning and falls back silently. | Check the logged CLI when the typed format is unexpected; a preceding `cli.detection_unavailable` warning (Linux, macOS) or an unexplained `cli=unknown` with no warning (Windows) means detection fell back to the bracketed default. |
 | `injection.ctrl_v` | A Ctrl-V injection attempt is about to run against the tracked terminal. | Confirms paste was attempted, not completed; check for a following focus-loss warning or AppleScript error. |
+| `injection.typed` (Linux, Windows) | A typed-injection attempt is about to run against the focused terminal (`xdotool`/`wtype`/`ydotool` on Linux, SendKeys on Windows). | Confirms typing was attempted, not completed; a following focus-loss, tool-missing or tool-failed warning explains why nothing landed. A refusal (control characters, shell metacharacters) or `-NoType`/`--no-type` logs no attempt event. |
 | `injection.iterm2` | An iTerm2 injection via its own AppleScript is about to run against the tracked session. | Confirms iTerm2 attempt, not completion; detail is the typed path; check for a following `applescript.error`. |
 | `injection.iterm2.script` (verbose-only) | The AppleScript source that was run for iTerm2 injection. | Use to see exactly what was sent when the typed text looks wrong. |
 | `applescript.result` (verbose-only) | An AppleScript completed successfully; the detail is its string result, or `(none)`. | Can come from injection, focus or notification scripts. Correlate with nearby events and verify terminal contents rather than treating it alone as proof of delivery. |

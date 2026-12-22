@@ -755,6 +755,7 @@ Describe 'Invoke-HotshotInjection' {
             GetForeground = { [IntPtr]42 }
             SendKeys      = { param($k) $script:Calls.Add("send:$k") }
             Sleep         = { $script:Calls.Add('sleep') }
+            WriteInfo     = { param($l) $script:Calls.Add("info:$l") }
         }
         $script:Hwnd = [IntPtr]42
         $env:HOTSHOT_VERBOSE_LOGGING = $null
@@ -769,7 +770,37 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a+b.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a+b.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep', 'send:{[}C:\Shots\a{+}b.png{]} ')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep', 'send:{[}C:\Shots\a{+}b.png{]} ')
+        $w | Should -BeNullOrEmpty
+    }
+
+    It 'logs the injection.typed INFO event before the attempt, with no detail' {
+        $fakes = $script:Fakes
+        Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
+            @fakes -WarningVariable w -WarningAction SilentlyContinue
+
+        $script:Calls[0] | Should -Be 'info:hotshot [INFO] injection.typed'
+        ($script:Calls | Where-Object { $_ -like 'info:*' }).Count | Should -Be 1
+        $w | Should -BeNullOrEmpty
+    }
+
+    It 'logs no injection.typed INFO event when the text is refused' {
+        $fakes = $script:Fakes
+        Invoke-HotshotInjection -Text '' -TerminalHandle $script:Hwnd -ShotPath "C:\Shots\a`n.png" `
+            @fakes -WarningVariable w -WarningAction SilentlyContinue
+
+        ($script:Calls | Where-Object { $_ -like 'info:*' }) | Should -BeNullOrEmpty
+        "$w" | Should -Be 'hotshot [WARN] injection.control_chars_refused: path=<redacted>'
+    }
+
+    It 'mirrors the injection.typed INFO event to the local log through the default writer' {
+        # No WriteInfo fake: the real default writes stderr and mirrors the
+        # line to the local log like every other diagnostic (#414).
+        Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
+            -SetForeground { $true } -GetForeground { [IntPtr]42 } -SendKeys { } -Sleep { } `
+            -WarningVariable w -WarningAction SilentlyContinue
+
+        (Get-Content -LiteralPath $script:SuiteLogFile -Tail 1) | Should -Be 'hotshot [INFO] injection.typed'
         $w | Should -BeNullOrEmpty
     }
 
@@ -843,7 +874,7 @@ Describe 'Invoke-HotshotInjection' {
                 @fakes -WarningVariable w -WarningAction SilentlyContinue
             $script:Warnings = $w } | Should -Not -Throw
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep')
         "$($script:Warnings)" | Should -Be 'hotshot [WARN] injection.sendkeys_failed: access denied'
     }
 
@@ -854,7 +885,7 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep')
         "$w" | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=False; screenshot saved and on the clipboard'
     }
 
@@ -864,7 +895,7 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep')
         "$w" | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=True; screenshot saved and on the clipboard'
     }
 
@@ -874,7 +905,7 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep', 'send:{[}C:\Shots\a.png{]} ')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep', 'send:{[}C:\Shots\a.png{]} ')
         $w | Should -BeNullOrEmpty
     }
 }

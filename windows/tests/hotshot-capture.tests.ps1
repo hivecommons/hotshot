@@ -356,6 +356,60 @@ Describe 'Format-HotshotDiagnostic' {
     }
 }
 
+Describe 'ConvertTo-HotshotToastXml' {
+    It 'builds a ToastGeneric template titled hotshot with the message as the body' {
+        ConvertTo-HotshotToastXml -Message 'cannot create screenshot directory <redacted> (IOException)' | Should -Be `
+            '<toast><visual><binding template="ToastGeneric"><text>hotshot</text><text>cannot create screenshot directory &lt;redacted&gt; (IOException)</text></binding></visual></toast>'
+    }
+
+    It 'escapes XML metacharacters so LoadXml cannot fail or re-parse the message' {
+        # The message carries Get-RedactedPath's literal "<redacted>" and,
+        # with verbose logging on, raw .NET error text; unescaped, LoadXml
+        # would reject the document or swallow "<redacted>" as markup.
+        ConvertTo-HotshotToastXml -Message 'a < b & c > "d" ''e''' | Should -Be `
+            '<toast><visual><binding template="ToastGeneric"><text>hotshot</text><text>a &lt; b &amp; c &gt; &quot;d&quot; &apos;e&apos;</text></binding></visual></toast>'
+    }
+
+    It 'accepts an empty message' {
+        ConvertTo-HotshotToastXml -Message '' | Should -Be `
+            '<toast><visual><binding template="ToastGeneric"><text>hotshot</text><text></text></binding></visual></toast>'
+    }
+}
+
+Describe 'Show-HotshotFailureNotification' {
+    It 'passes the message to the toast collaborator and does not warn' {
+        $script:Toasted = $null
+        Show-HotshotFailureNotification -Message 'capture failed' `
+            -ShowToast { param($m) $script:Toasted = $m } `
+            -ShowFallback { param($m) throw 'fallback must not run' } -WarningVariable w -WarningAction SilentlyContinue
+
+        $script:Toasted | Should -Be 'capture failed'
+        $w | Should -BeNullOrEmpty
+    }
+
+    It 'falls back to the message box when the toast is unavailable' {
+        $script:Toasted = $null
+        $script:Boxed = $null
+        Show-HotshotFailureNotification -Message 'capture failed' `
+            -ShowToast { param($m) $script:Toasted = $m; throw 'no WinRT projection' } `
+            -ShowFallback { param($m) $script:Boxed = $m } -WarningVariable w -WarningAction SilentlyContinue
+
+        $script:Toasted | Should -Be 'capture failed'
+        $script:Boxed | Should -Be 'capture failed'
+        $w | Should -BeNullOrEmpty
+    }
+
+    It 'warns notify.user_failed when both channels fail, instead of throwing' {
+        { Show-HotshotFailureNotification -Message 'capture failed' `
+                -ShowToast { param($m) throw 'no WinRT projection' } `
+                -ShowFallback { param($m) throw 'no desktop' } -WarningVariable w -WarningAction SilentlyContinue
+            $script:Warnings = $w } | Should -Not -Throw
+
+        $script:Warnings.Count | Should -Be 1
+        "$($script:Warnings[0])" | Should -Be 'hotshot [WARN] notify.user_failed: no desktop'
+    }
+}
+
 Describe 'Wait-HotshotClipboardImage' {
     BeforeEach {
         $script:Seq = [System.Collections.Generic.Queue[uint32]]::new()

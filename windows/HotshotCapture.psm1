@@ -152,6 +152,97 @@ function Format-HotshotDiagnostic {
     return "hotshot [$Severity] $Event"
 }
 
+# --- Fatal-failure user notification (issue #415) -----------------------------
+# Both Windows launchers start hotshot-capture.ps1 with a hidden window
+# (-WindowStyle Hidden from the Start Menu shortcut, "Hide" from hotshot.ahk),
+# so Fail's Write-Error text is never rendered anywhere: a fatal capture
+# failure gave the user no visible signal at all. Parity with the Linux
+# port's die (notify-send) and the macOS app's user notifications: surface
+# the failure as a toast carrying the already-redacted message. Local-only;
+# nothing leaves the machine.
+
+function ConvertTo-HotshotToastXml {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Message
+    )
+
+    # The message carries Get-RedactedPath's literal "<redacted>" and, with
+    # HOTSHOT_VERBOSE_LOGGING=1, raw .NET error text, so every XML
+    # metacharacter must be escaped: LoadXml would otherwise fail (or accept
+    # "<redacted>" as markup) and the toast would never show.
+    $escaped = [System.Security.SecurityElement]::Escape($Message)
+    return ('<toast><visual><binding template="ToastGeneric"><text>hotshot</text>' +
+        "<text>$escaped</text></binding></visual></toast>")
+}
+
+function Show-HotshotWinRtToast {
+    # Private (not exported): the toast itself. Loading the WinRT types
+    # throws where the Windows Runtime projection is unavailable (pwsh 7 on
+    # .NET 5+, Server Core) - that exception is how
+    # Show-HotshotFailureNotification selects its fallback, so it must
+    # propagate, never be swallowed here.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Message,
+        # Toasts are attributed to an AppUserModelId; the notification
+        # platform can silently drop an unregistered one, so borrow the AUMID
+        # of powershell.exe - both launchers start the script with it.
+        [string]$AppId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+    )
+
+    $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+    $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+    $xml.LoadXml((ConvertTo-HotshotToastXml -Message $Message))
+    $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppId).Show($toast)
+}
+
+function Show-HotshotMessageBox {
+    # Private (not exported): the fallback for hosts where the WinRT toast
+    # projection is unavailable. MessageBox creates its own top-level window,
+    # so it is visible even though both launchers hide the script's console.
+    # WinForms is loaded by the entry script (Set-HotshotClipboardDataObject
+    # relies on that too).
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Message,
+        [string]$Caption = 'hotshot'
+    )
+
+    [void][System.Windows.Forms.MessageBox]::Show($Message, $Caption,
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Error)
+}
+
+function Show-HotshotFailureNotification {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Message,
+        [scriptblock]$ShowToast,
+        [scriptblock]$ShowFallback
+    )
+
+    if (-not $ShowToast) {
+        $ShowToast = { param([string]$m) Show-HotshotWinRtToast -Message $m }
+    }
+    if (-not $ShowFallback) {
+        $ShowFallback = { param([string]$m) Show-HotshotMessageBox -Message $m }
+    }
+    try {
+        & $ShowToast $Message
+    } catch {
+        try {
+            & $ShowFallback $Message
+        } catch {
+            # The notification is best-effort: failing to surface the message
+            # must never replace the fatal error the user needs.
+            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'notify.user_failed' -Detail $_)
+        }
+    }
+}
+
 # --- Capture orchestration (issue #129) -------------------------------------
 # The [Hotshot.Native] defaults rely on the Add-Type in hotshot-capture.ps1.
 
@@ -314,5 +405,6 @@ function Invoke-HotshotInjection {
 
 Export-ModuleMember -Function Get-TargetCli, Get-HotshotTypedText, ConvertTo-SendKeysEscaped, `
     Get-HotshotVerboseLogging, Get-RedactedPath, Format-HotshotDiagnostic, `
+    ConvertTo-HotshotToastXml, Show-HotshotFailureNotification, `
     Wait-HotshotClipboardImage, Get-HotshotShotPath, Resolve-HotshotDirectory, New-HotshotClipboardDataObject, `
     Set-HotshotClipboardDataObject, Invoke-HotshotInjection

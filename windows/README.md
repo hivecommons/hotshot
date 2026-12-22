@@ -111,3 +111,10 @@ omit the screenshot directory, filenames, and other local values — matching
 the macOS app. Set the `HOTSHOT_VERBOSE_LOGGING=1` environment variable
 before running `hotshot-capture.ps1` to include the redacted values for
 local debugging. This stays local only; no telemetry is sent anywhere.
+
+A fatal capture failure (a dismissed or timed-out Snipping overlay, a
+screenshot folder that cannot be created or written to) also raises a
+Windows toast notification carrying the same redacted message — or a
+message box when toast notifications are unavailable — because both the
+Start Menu shortcut and `hotshot.ahk` hide the console window, so the error
+text alone would never be seen.

@@ -120,9 +120,14 @@ function Invoke-HotshotInjection {
     }
 }
 
+function Show-HotshotFailureNotification {
+    param([string]$Message)
+    Write-StubCall 'Show-HotshotFailureNotification' @{ Message = $Message }
+}
+
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     Get-HotshotVerboseLogging, Get-RedactedPath, New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection
+    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification
 '@
 
     # Defined in the child's top scope, so the script resolves Start-Process
@@ -318,7 +323,13 @@ Describe 'hotshot-capture.ps1' {
 
         It 'stops before touching the filesystem, clipboard or terminal' {
             Test-Path $script:ShotDir | Should -BeFalse
-            (Read-StubCallLog | ForEach-Object { $_.fn }) | Should -Be @('Start-Process', 'Wait-HotshotClipboardImage')
+            (Read-StubCallLog | ForEach-Object { $_.fn }) | Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification')
+        }
+
+        It 'raises a user notification with the failure message' {
+            $notify = Get-StubCall 'Show-HotshotFailureNotification'
+            $notify.Count | Should -Be 1
+            $notify[0].Message | Should -Be 'capture cancelled or timed out (no image appeared on the clipboard)'
         }
     }
 
@@ -362,7 +373,13 @@ Describe 'hotshot-capture.ps1' {
 
         It 'stops before reserving, saving, touching the clipboard or typing' {
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification')
+        }
+
+        It 'raises a user notification with the redacted failure message' {
+            $notify = Get-StubCall 'Show-HotshotFailureNotification'
+            $notify.Count | Should -Be 1
+            $notify[0].Message | Should -Be 'cannot create screenshot directory <redacted> (IOException)'
         }
     }
 
@@ -398,7 +415,13 @@ Describe 'hotshot-capture.ps1' {
 
         It 'stops before saving, touching the clipboard or typing' {
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Show-HotshotFailureNotification')
+        }
+
+        It 'raises a user notification with the redacted failure message' {
+            $notify = Get-StubCall 'Show-HotshotFailureNotification'
+            $notify.Count | Should -Be 1
+            $notify[0].Message | Should -Be 'cannot reserve a screenshot file in <redacted> (UnauthorizedAccessException)'
         }
     }
 
@@ -437,7 +460,13 @@ Describe 'hotshot-capture.ps1' {
         It 'removes the empty reservation and stops before the clipboard or typing' {
             Test-Path -LiteralPath $script:ExpectedShot | Should -BeFalse
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save', 'Show-HotshotFailureNotification')
+        }
+
+        It 'raises a user notification with the redacted failure message' {
+            $notify = Get-StubCall 'Show-HotshotFailureNotification'
+            $notify.Count | Should -Be 1
+            $notify[0].Message | Should -Be 'could not save screenshot in <redacted> (DirectoryNotFoundException)'
         }
     }
 

@@ -39,6 +39,14 @@ if (-not $OutputPath) {
     $OutputPath = Join-Path $wingetRoot "hotshot-$Version-x64.msi"
 }
 
+# wix resolves its -o argument against its own working directory — which is
+# packaging/winget after the Push-Location below, not the caller's — so a
+# relative -OutputPath would land the MSI next to the script while the
+# Test-Path below looks for it in the caller's directory (the red "Windows
+# MSI packaging" job at 9830589). Resolve it against the caller's location
+# now, while we are still in it.
+$OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+
 # wix resolves relative File@Source paths from the working directory, so run
 # it from packaging/winget (where hotshot.wxs and its ..\..\windows sources
 # meet) whatever directory the caller invoked us from.

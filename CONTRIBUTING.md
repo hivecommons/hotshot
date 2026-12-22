@@ -56,6 +56,28 @@ Notes:
 
 The [`runbooks/`](runbooks/) directory holds [injection-failure.md](runbooks/injection-failure.md) (triage for "nothing lands in the terminal"), [release-rollback.md](runbooks/release-rollback.md), and [postmortem-template.md](runbooks/postmortem-template.md) for regressions that reached users.
 
+## App icon assets
+
+The menu-bar app icon ships as three artifacts under `resources/`, and a change to the icon must keep all three in step:
+
+- [`resources/icon.svg`](resources/icon.svg) — the source of truth: a 512×512 SVG drawing of the icon.
+- [`resources/AppIcon.iconset/`](resources/AppIcon.iconset/) — the PNG renders of that SVG at the sizes macOS expects (`icon_16x16.png` through `icon_512x512.png`, plus `@2x` variants and a `icon_64x64.png` entry; ten files total). macOS matches on these filenames, so keep them unchanged.
+- [`resources/AppIcon.icns`](resources/AppIcon.icns) — the prebuilt icon that `scripts/bundle.sh` copies into `Hotshot.app/Contents/Resources` (the `CFBundleIconFile` key in the generated `Info.plist` points at it). The bundle script does **not** rebuild it, so an edited SVG or iconset ships a stale icon unless the `.icns` is regenerated too.
+
+To change the icon:
+
+1. Edit `resources/icon.svg`.
+2. Re-export every PNG in `resources/AppIcon.iconset/` from the edited SVG at its named size (any SVG rasterizer works — for example `rsvg-convert -w <size> -h <size>` or an Inkscape export — as long as the existing filenames and pixel dimensions are preserved).
+3. Rebuild the `.icns` from the iconset (macOS only):
+
+   ```sh
+   iconutil -c icns resources/AppIcon.iconset -o resources/AppIcon.icns
+   ```
+
+4. Commit the SVG, the iconset PNGs and the `.icns` together in one change, so the three artifacts cannot drift apart.
+
+`iconutil` ships with macOS, so Linux and Windows contributors cannot regenerate the `.icns` locally — say so in the PR and keep the SVG/iconset half of the change reviewable on its own. A rebuild also rewrites the `.icns` wholesale (the checked-in file carries Xcode asset-catalog metadata and PNG encodings `iconutil` will not reproduce byte-for-byte), so a full-file binary diff there is expected.
+
 ## Coding guidelines
 
 - Preserve README behavior parity across macOS, Linux, and Windows when changing path injection or CLI detection.

@@ -10,7 +10,7 @@ hotshot is built from source on each machine (`swift build -c release`, or `scri
 
 ## Contain
 
-1. Find the last good version: list tags with `git tag --sort=-v:refname` and pick the previous release tag. Between releases, use `git log --oneline` or the last green commit of CI on `main`.
+1. Find the last good version: list tags with `git tag --sort=-v:refname` and pick the previous release tag. Between releases, use `git log --oneline` or the last green commit of CI on `main`. The `scripts/changelog-tags.sh` CI guard keeps every release tag matched to its `## [x.y.z]` section in `CHANGELOG.md`, so that section lists what the tag changed.
 2. Check out the previous tag and rebuild. Use a detached checkout so your branch is untouched:
    ```sh
    git fetch origin

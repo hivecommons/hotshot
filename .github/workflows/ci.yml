@@ -111,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: shellcheck
-        run: shellcheck -S warning linux/hotshot-capture.sh linux/install.sh linux/tests/hotshot-capture.test.sh linux/tests/install.test.sh scripts/bundle.sh scripts/tests/bundle.test.sh scripts/shell-coverage.sh scripts/smoke.sh scripts/tests/smoke.test.sh scripts/runbook-events.sh scripts/tests/runbook-events.test.sh
+        run: shellcheck -S warning linux/hotshot-capture.sh linux/install.sh linux/tests/hotshot-capture.test.sh linux/tests/install.test.sh scripts/bundle.sh scripts/tests/bundle.test.sh scripts/shell-coverage.sh scripts/smoke.sh scripts/tests/smoke.test.sh scripts/runbook-events.sh scripts/tests/runbook-events.test.sh scripts/changelog-tags.sh scripts/tests/changelog-tags.test.sh
 
   shell-tests:
     name: Linux capture tests
@@ -119,6 +119,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # scripts/changelog-tags.sh reads CHANGELOG.md at every release
+          # tag; the default depth-1 checkout carries no tags to check.
+          fetch-depth: 0
+          fetch-tags: true
       - name: Run shell suites with line coverage
         run: bash scripts/shell-coverage.sh
 

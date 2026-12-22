@@ -6,7 +6,8 @@ import XCTest
 /// The issue forms under `.github/ISSUE_TEMPLATE/` and the prow `OWNERS`
 /// file restate facts that live in code: which terminals macOS hotshot
 /// recognises, which AI CLIs it classifies, the verbose-logging switch, the
-/// shape of a diagnostic line, and the repo paths the forms link to. Nothing
+/// shape of a diagnostic line, the screenshot formats the README documents,
+/// and the repo paths the forms link to. Nothing
 /// executes that prose, so a new terminal, a renamed env var or a moved
 /// runbook leaves the forms quietly wrong. These tests pin the prose to the
 /// constants it describes, the same way `DiagnosticEventTests` pins event
@@ -181,6 +182,32 @@ final class RepoMetadataDriftTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(linked, 0, "expected the forms to link SECURITY.md / ROADMAP.md / the runbook")
+    }
+
+    // MARK: - README: screenshot formats
+
+    /// The README's FAQ answer "Which image formats does file mode pick up?"
+    /// is the only user documentation of `SCREENSHOT_EXTENSIONS`, which gates
+    /// both watch-mode injection and the latest-screenshot lookup. Adding a
+    /// format to the constant without a README line ships it undocumented
+    /// (the #376 class of "my screenshots stopped landing in the terminal"
+    /// question), so the answer is pinned to the constant here.
+    func testReadmeDocumentsEveryScreenshotFormat() throws {
+        let readme = try repoText("README.md")
+        let start = try XCTUnwrap(
+            readme.range(of: "**Which image formats does file mode pick up?**"),
+            "README.md has no FAQ answer naming the injected formats")
+        let rest = readme[start.upperBound...]
+        let end = rest.range(of: "\n\n**")?.lowerBound ?? rest.endIndex
+        let answer = String(rest[..<end])
+        // Bare `code` tokens in the answer are exactly the format list:
+        // longer tokens (the defaults command, `SCREENSHOT_EXTENSIONS`, the
+        // source path) contain spaces, dots, slashes or capitals and never
+        // match `[a-z0-9]+` alone.
+        let listed = Set(try captures("`([a-z0-9]+)`", in: answer))
+        XCTAssertEqual(
+            listed, SCREENSHOT_EXTENSIONS,
+            "SCREENSHOT_EXTENSIONS changed: update the README's \"Which image formats does file mode pick up?\" answer")
     }
 
     // MARK: - community links

@@ -5,7 +5,9 @@
 # temp project skeleton with a stub app binary at Hotshot.app/Contents/MacOS/
 # hotshot and a stub `defaults` (file-backed store) and `sleep` on PATH.
 # The stub app reads the screenshot dir through the stub `defaults`, creates
-# it, and prints the diagnostics named in STUB_EVENTS to stderr.
+# it, and prints the diagnostics named in STUB_EVENTS to stderr; the
+# app.launched line carries a build version (STUB_NO_VERSION=1 drops it, the
+# state smoke.sh must catch).
 #
 # Usage: bash scripts/tests/smoke.test.sh
 set -u
@@ -98,7 +100,11 @@ make_project() { # $1 = dir; $2 = "noapp" to leave the app binary out
 dir="\$(defaults read io.hivecommons.hotshot hotshotScreenshotDir)"
 [ "\${STUB_NO_DIR:-0}" = 1 ] || mkdir -p "\$dir"
 for ev in \${STUB_EVENTS:-app.launched watcher.started clipboard.watch_started}; do
-    echo "Hotshot [info] \$ev" >&2
+    if [ "\$ev" = app.launched ] && [ "\${STUB_NO_VERSION:-0}" != 1 ]; then
+        echo "Hotshot [info] \$ev: <redacted>, version 0.0.0-stub" >&2
+    else
+        echo "Hotshot [info] \$ev" >&2
+    fi
 done
 EOF
     chmod +x "$1/Hotshot.app/Contents/MacOS/hotshot"
@@ -109,6 +115,7 @@ run_smoke() { # $1 = project dir; $2 = PATH prefix
         BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" \
         STUB_EVENTS="${STUB_EVENTS:-app.launched watcher.started clipboard.watch_started}" \
         STUB_NO_DIR="${STUB_NO_DIR:-0}" \
+        STUB_NO_VERSION="${STUB_NO_VERSION:-0}" \
         HOTSHOT_SMOKE_TIMEOUT="${HOTSHOT_SMOKE_TIMEOUT:-20}" \
         bash scripts/smoke.sh)
 }
@@ -190,6 +197,18 @@ assert_contains "missing event: names the absent diagnostic" "clipboard.watch_st
 assert_contains "missing event: prints the captured app log" "Hotshot [info] watcher.started" "$out"
 grep -q "^defaults delete" "$LOG"
 check "missing event: preference still restored" $?
+
+# ==============================================================================
+# an app.launched line without a build version fails
+# ==============================================================================
+: >"$LOG"
+rm -f "$STORE_DIR"/*
+out="$(STUB_NO_VERSION=1 run_smoke "$PROJ" "$STUBS" 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "no version: non-zero exit" 0; else check "no version: non-zero exit" 1; fi
+assert_contains "no version: names the missing version" "app.launched-version" "$out"
+grep -q "^defaults delete" "$LOG"
+check "no version: preference still restored" $?
 
 # ==============================================================================
 # the delegate not creating the screenshot dir fails

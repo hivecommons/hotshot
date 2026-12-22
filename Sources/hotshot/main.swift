@@ -196,7 +196,7 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         seedTargetFromRunningApps(logPrefix: "launch")
 
-        diag("app.launched", path: screenshotDir)
+        diag("app.launched", path: screenshotDir, detail: "version \(HOTSHOT_BUILD_VERSION)")
 
         if autoWatch {
             startWatchingScreenshots()

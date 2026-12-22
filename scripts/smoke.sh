@@ -5,8 +5,10 @@
 # not-yet-existing directory and hotshotAutoWatch / hotshotClipboardWatch
 # pinned to true (the delegate only emits watcher.started and
 # clipboard.watch_started when they are on) and waits for the delegate's NSLog diagnostics
-# (app.launched, watcher.started, clipboard.watch_started) on stderr. Also
-# asserts the delegate created the directory. The app is stopped with SIGTERM
+# (app.launched, watcher.started, clipboard.watch_started) on stderr. The
+# app.launched detail must also end with the stamped build version
+# (scripts/build.sh), so a bundle that cannot name its build fails the smoke.
+# Also asserts the delegate created the directory. The app is stopped with SIGTERM
 # and the previous preferences are restored. The captured app log is printed on
 # failure.
 #
@@ -81,6 +83,7 @@ check_ready() {
     for event in app.launched watcher.started clipboard.watch_started; do
         grep -qF "$event" "$LOG" || missing="$missing $event"
     done
+    grep -qE 'app\.launched.*version [^[:space:]]+' "$LOG" || missing="$missing app.launched-version"
     [ -d "$SHOT_DIR" ] || missing="$missing screenshot-dir"
 }
 
@@ -99,4 +102,4 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 
-echo "ok: app.launched, watcher.started, clipboard.watch_started logged and screenshot dir created"
+echo "ok: app.launched (with build version), watcher.started, clipboard.watch_started logged and screenshot dir created"

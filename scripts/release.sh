@@ -55,27 +55,24 @@ trap 'rm -rf "$WORK"' EXIT
 # version heading, which bad_headings below then fails on instead of letting
 # it silently never release.
 newest_version() {
-    sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - [0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$/\1/p' \
-        "$CHANGELOG" | head -1
+    # Take the first line in bash, not through `head -1`: head exits early and
+    # under pipefail sed's SIGPIPE would abort the script intermittently.
+    local all
+    all="$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - [0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$/\1/p' "$CHANGELOG")"
+    echo "${all%%$'\n'*}"
 }
 
 # Prints version-like headings that are not `## [X.Y.Z] - YYYY-MM-DD`; a
 # heading like `## [0.3.0]` (date missing) would otherwise be skipped by
 # newest_version forever and the release would never be cut.
 bad_headings() {
-    grep -nE '^## \[[0-9]' "$CHANGELOG" \
-        | grep -vE ':[[:space:]]*## \[[0-9]+\.[0-9]+\.[0-9]+\] - [0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$' \
-        || true
+    grep -nE '^## \[[0-9]' "$CHANGELOG" | grep -vE ':[[:space:]]*## \[[0-9]+\.[0-9]+\.[0-9]+\] - [0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$' || true
 }
 
 # Prints the body of the `## [<version>] - <date>` section: everything from
 # its heading to the next `## ` heading, without the heading itself.
 section_body() { # $1 = version
-    awk -v want="## [$1] - " '
-        index($0, want) == 1 { in_section = 1; next }
-        in_section && /^## / { exit }
-        in_section { print }
-    ' "$CHANGELOG"
+    awk -v want="## [$1] - " 'index($0, want) == 1 { in_section = 1; next } in_section && /^## / { exit } in_section { print }' "$CHANGELOG"
 }
 
 require_released_section() {
@@ -110,14 +107,12 @@ cmd_cut() {
         exit 1
     fi
     section_body "$version" >"$notes"
-    git -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" \
-        tag -a "$tag" -m "hotshot $version" "$sha"
+    git -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" tag -a "$tag" -m "hotshot $version" "$sha"
     git push origin "refs/tags/$tag"
     if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
         echo "GitHub Release for $tag already exists; keeping its notes"
     else
-        gh release create "$tag" --repo "$REPO" --title "$tag" \
-            --verify-tag --notes-file "$notes"
+        gh release create "$tag" --repo "$REPO" --title "$tag" --verify-tag --notes-file "$notes"
         echo "released $tag at ${sha:0:10} with the CHANGELOG section as notes"
     fi
 }
@@ -147,10 +142,7 @@ cmd_tap() {
     git -C "$WORK/tap" checkout -q -b "$branch"
     # Rewrite via a temp file rather than `sed -i`: its argument shape differs
     # between GNU and BSD sed, and the suites must run on both.
-    sed -E \
-        -e "s|^([[:space:]]*url[[:space:]]+)[\"'][^\"']*[\"']|\1\"$tarball\"|" \
-        -e "s|^([[:space:]]*sha256[[:space:]]+)[\"'][^\"']*[\"']|\1\"$sha\"|" \
-        "$formula" >"$WORK/formula.rb"
+    sed -E -e "s|^([[:space:]]*url[[:space:]]+)[\"'][^\"']*[\"']|\1\"$tarball\"|" -e "s|^([[:space:]]*sha256[[:space:]]+)[\"'][^\"']*[\"']|\1\"$sha\"|" "$formula" >"$WORK/formula.rb"
     mv "$WORK/formula.rb" "$formula"
     # The sed above is a shape assumption about the hand-maintained formula;
     # verify it applied rather than shipping a no-op bump.
@@ -163,19 +155,15 @@ cmd_tap() {
         exit 1
     }
     git -C "$WORK/tap" add Formula/hotshot.rb
-    git -C "$WORK/tap" -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" \
-        commit -q -m "hotshot $version" -m "Bump Formula/hotshot.rb to the $tag source tarball, released from the hotshot CHANGELOG."
+    git -C "$WORK/tap" -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" commit -q -m "hotshot $version" -m "Bump Formula/hotshot.rb to the $tag source tarball, released from the hotshot CHANGELOG."
     # Push with the tap token through a one-shot credential helper so the
     # token never appears in argv, the remote URL or the printed git output.
     # shellcheck disable=SC2016  # the token must expand in git's helper
     # shell, not here; expanding it in this script would put it in argv.
-    git -C "$WORK/tap" -c credential.helper= \
-        -c credential.helper='!f() { echo "username=x-access-token"; echo "password=$HOTSHOT_TAP_TOKEN"; }; f' \
-        push -q --force-with-lease origin "$branch"
+    git -C "$WORK/tap" -c credential.helper= -c credential.helper='!f() { echo "username=x-access-token"; echo "password=$HOTSHOT_TAP_TOKEN"; }; f' push -q --force-with-lease origin "$branch"
     # Assign before comparing so a failing gh (network, bad token) fails the
     # job instead of reading as "PR already open".
-    open_prs="$(GH_TOKEN="$HOTSHOT_TAP_TOKEN" gh pr list --repo "$TAP_REPO" \
-        --head "$branch" --state open --json number --jq 'length')"
+    open_prs="$(GH_TOKEN="$HOTSHOT_TAP_TOKEN" gh pr list --repo "$TAP_REPO" --head "$branch" --state open --json number --jq 'length')"
     if [ "$open_prs" != "0" ]; then
         echo "tap bump PR for $branch is already open on $TAP_REPO"
         return 0
@@ -190,9 +178,7 @@ This is step 3 of the hand-maintained-formula checklist in \`Formula/README.md\`
 
 Closes the tap's "hotshot formula behind upstream" tracking issue if one is open.
 EOF
-    GH_TOKEN="$HOTSHOT_TAP_TOKEN" gh pr create --repo "$TAP_REPO" \
-        --base main --head "$branch" --title "hotshot $version" \
-        --body-file "$WORK/pr-body.md"
+    GH_TOKEN="$HOTSHOT_TAP_TOKEN" gh pr create --repo "$TAP_REPO" --base main --head "$branch" --title "hotshot $version" --body-file "$WORK/pr-body.md"
     echo "opened the $tag tap bump PR on $TAP_REPO"
 }
 

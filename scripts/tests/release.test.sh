@@ -121,10 +121,13 @@ fi
 printf 'TARBALL-BYTES'
 EOF
 
-# shasum stub: fixed digest for the stubbed tarball.
+# shasum stub: fixed digest for the stubbed tarball. It drains stdin like the
+# real tool; leaving it unread lets the curl stub take SIGPIPE, which pipefail
+# turns into a spurious "could not fetch" failure.
 cat >"$STUBS/shasum" <<EOF
 #!/usr/bin/env bash
 echo "shasum \$*" >>"$LOG"
+cat >/dev/null
 echo "cafebabe000000000000000000000000000000000000000000000000000000beef  -"
 EOF
 chmod +x "$STUBS"/*
@@ -248,6 +251,10 @@ if grep -q "release create" "$LOG"; then check "cut (re-run): no second release 
 # cut: a missing tag with an existing release keeps the published notes
 # ==============================================================================
 git_in "$PROJ" tag -d v0.2.2 >/dev/null
+# Drop it from origin too: the recreated annotated tag carries a new tagger
+# timestamp, so once the clock ticks over a second it is a different object
+# and the push would be rejected as a tag update.
+git --git-dir="$ORIGIN" tag -d v0.2.2 >/dev/null
 : >"$LOG"
 out="$(run_release "$PROJ" cut 2>&1)"
 rc=$?
@@ -348,7 +355,7 @@ assert_eq "usage: exit 2" "2" "$rc"
 # tap: without a token the bump is skipped
 # ==============================================================================
 : >"$LOG"
-out="$(HOTSHOT_TAP_TOKEN= HOTSHOT_TAP_REMOTE="$TMP/nowhere" run_release "$PROJ" tap 2>&1)"
+out="$(HOTSHOT_TAP_TOKEN='' HOTSHOT_TAP_REMOTE="$TMP/nowhere" run_release "$PROJ" tap 2>&1)"
 rc=$?
 assert_eq "tap (no token): exit 0" "0" "$rc"
 assert_contains "tap (no token): reports the skip" "skipping the Homebrew tap bump" "$out"

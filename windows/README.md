@@ -55,6 +55,10 @@ Start Menu shortcut with the global hotkey **Ctrl+Alt+H** (shortcut hotkeys
 are limited to Ctrl+Alt/Ctrl+Shift combos — pick another with
 `-Hotkey 'Ctrl+Shift+F12'` etc.). Uninstall with `install.ps1 -Uninstall`.
 
+A `winget` package is planned so `winget install` and `winget upgrade` work
+the way Homebrew does on macOS; the remaining work is tracked in #422. Until
+it ships, the script above is the install path.
+
 ### Optional: AutoHotkey v2 for an instant hotkey
 
 Start Menu shortcut hotkeys can take a second to launch. If you have

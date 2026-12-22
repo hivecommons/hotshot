@@ -474,6 +474,7 @@ Describe 'Add-HotshotDiagnosticLog' {
     }
 
     It 'keeps only the newest half of the log once it outgrows the cap' {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $script:LogFile) -Force | Out-Null
         [System.IO.File]::WriteAllText($script:LogFile, '0123456789ABCDEFGH' + "`r`n")
         Add-HotshotDiagnosticLog -Line 'IJK' -MaxBytes 10
 
@@ -483,6 +484,7 @@ Describe 'Add-HotshotDiagnosticLog' {
     }
 
     It 'honours a numeric HOTSHOT_LOG_MAX_BYTES override' {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $script:LogFile) -Force | Out-Null
         [System.IO.File]::WriteAllText($script:LogFile, '0123456789ABCDEFGH' + "`r`n")
         $env:HOTSHOT_LOG_MAX_BYTES = '10'
         Add-HotshotDiagnosticLog -Line 'IJK'

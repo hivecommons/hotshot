@@ -287,10 +287,10 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
         It 'mirrors diagnostics to the local log on Windows PowerShell 5 too (issue #414)' {
             $script:Got.logPath | Should -Be $env:HOTSHOT_LOG_FILE
             $script:Got.logWarn | Should -Be 'hotshot [WARN] probe.log_mirror'
-            $script:Got.logText | Should -Match [regex]::Escape('hotshot [INFO] probe.log_mirror')
-            $script:Got.logText | Should -Match [regex]::Escape('hotshot [WARN] probe.log_mirror')
+            $script:Got.logText | Should -Match ([regex]::Escape('hotshot [INFO] probe.log_mirror'))
+            $script:Got.logText | Should -Match ([regex]::Escape('hotshot [WARN] probe.log_mirror'))
             # The warnings the earlier probe calls raised are mirrored too.
-            $script:Got.logText | Should -Match [regex]::Escape('hotshot [WARN] injection.focus_lost')
+            $script:Got.logText | Should -Match ([regex]::Escape('hotshot [WARN] injection.focus_lost'))
         }
     }
 

@@ -21,6 +21,15 @@
 # Usage: hotshot-capture.sh [--region|--full] [--no-type] [--dir DIR]
 set -u
 
+# Bounded local diagnostic sink (issue #414): in the documented primary launch
+# mode (a global hotkey) this script has no terminal, so stderr — and with it
+# every diagnostic and fatal message — goes nowhere. Each line is mirrored,
+# best-effort, into a per-user log that survives the run. Override the location
+# with HOTSHOT_LOG_FILE and the cap with HOTSHOT_LOG_MAX_BYTES. Like every
+# other diagnostic (#77) this stays local-only: no exporter, no network flow.
+HOTSHOT_LOG_FILE="${HOTSHOT_LOG_FILE:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/hotshot/capture.log}"
+HOTSHOT_LOG_MAX_BYTES="${HOTSHOT_LOG_MAX_BYTES:-65536}"
+
 MODE="region"
 DO_TYPE=1
 
@@ -78,7 +87,9 @@ while [ $# -gt 0 ]; do
 done
 
 die() {
-    echo "hotshot: $*" >&2
+    local msg="hotshot: $*"
+    echo "$msg" >&2
+    append_log "$msg"
     command -v notify-send >/dev/null 2>&1 && notify-send "hotshot" "$*"
     exit 1
 }
@@ -90,7 +101,31 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # filenames, or clipboard contents. Set HOTSHOT_VERBOSE_LOGGING=1 to include
 # them for local debugging; this stays local-only, no remote/telemetry flow.
 log_event() { # $1 = severity (INFO|WARN|ERROR), $2 = event, $3 = optional detail
-    echo "hotshot [$1] $2${3:+: $3}" >&2
+    local line
+    line="hotshot [$1] $2${3:+: $3}"
+    echo "$line" >&2
+    append_log "$line"
+}
+
+# Best-effort mirror of one already-formatted diagnostic line into
+# HOTSHOT_LOG_FILE (issue #414): stderr of a hotkey-launched process is
+# unreachable, so the run's last event must still be readable after the fact.
+# A broken sink never fails the capture. Once the file outgrows
+# HOTSHOT_LOG_MAX_BYTES only its newest half is kept, so the log stays bounded.
+append_log() { # $1 = pre-formatted diagnostic line
+    local file="$HOTSHOT_LOG_FILE" dir size tmp
+    dir="${file%/*}"
+    if [ "$dir" != "$file" ]; then
+        mkdir -p "$dir" 2>/dev/null || return 0
+    fi
+    printf '%s\n' "$1" >>"$file" 2>/dev/null || return 0
+    size="$(wc -c <"$file" 2>/dev/null)" || return 0
+    if [ "${size:-0}" -gt "$HOTSHOT_LOG_MAX_BYTES" ]; then
+        tmp="$file.tmp.$$"
+        if tail -c "$((HOTSHOT_LOG_MAX_BYTES / 2))" "$file" >"$tmp" 2>/dev/null; then
+            mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
+        fi
+    fi
 }
 
 # Redact a value that may reveal the screenshot directory/filename unless

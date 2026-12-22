@@ -125,9 +125,14 @@ function Show-HotshotFailureNotification {
     Write-StubCall 'Show-HotshotFailureNotification' @{ Message = $Message }
 }
 
+function Add-HotshotDiagnosticLog {
+    param([string]$Line)
+    Write-StubCall 'Add-HotshotDiagnosticLog' @{ Line = $Line }
+}
+
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     Get-HotshotVerboseLogging, Get-RedactedPath, New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification
+    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog
 '@
 
     # Defined in the child's top scope, so the script resolves Start-Process
@@ -321,9 +326,15 @@ Describe 'hotshot-capture.ps1' {
             $script:Result.Stdout | Should -BeNullOrEmpty
         }
 
+        It 'mirrors the fatal line to the local diagnostic log (issue #414)' {
+            $mirrored = Get-StubCall 'Add-HotshotDiagnosticLog'
+            $mirrored.Count | Should -Be 1
+            $mirrored[0].Line | Should -Be 'hotshot: capture cancelled or timed out (no image appeared on the clipboard)'
+        }
+
         It 'stops before touching the filesystem, clipboard or terminal' {
             Test-Path $script:ShotDir | Should -BeFalse
-            (Read-StubCallLog | ForEach-Object { $_.fn }) | Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification')
+            (Read-StubCallLog | ForEach-Object { $_.fn }) | Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
         }
 
         It 'raises a user notification with the failure message' {
@@ -373,7 +384,7 @@ Describe 'hotshot-capture.ps1' {
 
         It 'stops before reserving, saving, touching the clipboard or typing' {
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
         }
 
         It 'raises a user notification with the redacted failure message' {
@@ -415,7 +426,7 @@ Describe 'hotshot-capture.ps1' {
 
         It 'stops before saving, touching the clipboard or typing' {
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Show-HotshotFailureNotification')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
         }
 
         It 'raises a user notification with the redacted failure message' {
@@ -460,7 +471,7 @@ Describe 'hotshot-capture.ps1' {
         It 'removes the empty reservation and stops before the clipboard or typing' {
             Test-Path -LiteralPath $script:ExpectedShot | Should -BeFalse
             (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save', 'Show-HotshotFailureNotification')
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
         }
 
         It 'raises a user notification with the redacted failure message' {

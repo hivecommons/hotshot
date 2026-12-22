@@ -7,7 +7,7 @@ User impact: the screenshot is taken, but its path (or image paste) never appear
 Diagnostics are stable event names and severities. Set `HOTSHOT_VERBOSE_LOGGING=1` before launching to include redacted values.
 
 - macOS: quit hotshot, run `HOTSHOT_VERBOSE_LOGGING=1 .build/release/hotshot` from a terminal (or watch Console.app, filter on `Hotshot`).
-- Linux / Windows: set the variable before running `hotshot-capture.sh` / `hotshot-capture.ps1`; events go to `stderr`.
+- Linux / Windows: set the variable before running `hotshot-capture.sh` / `hotshot-capture.ps1`; events go to `stderr` and are mirrored to a bounded per-user log — `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows (override the location with `HOTSHOT_LOG_FILE` and the size cap with `HOTSHOT_LOG_MAX_BYTES`). A hotkey-launched capture has no terminal, so after a failed run read the last lines of that log instead of re-running from a terminal.
 
 ## 2. Match the last event to a cause
 
@@ -41,7 +41,7 @@ On macOS, if no event is logged at all, hotshot is probably not running: relaunc
 
 ### Capture script stopped with a `hotshot:` message (Linux, Windows)
 
-These lines have no event name and stop the run, so nothing reaches the terminal or the clipboard. On Linux the message is also shown as a desktop notification when `notify-send` is installed; on Windows it is also raised as a toast notification (or a message box when toasts are unavailable). When the script is started from a hotkey, run it once from a terminal to see the message. The folder is shown as `<redacted>` unless `HOTSHOT_VERBOSE_LOGGING=1` is set.
+These lines have no event name and stop the run, so nothing reaches the terminal or the clipboard. On Linux the message is also shown as a desktop notification when `notify-send` is installed; on Windows it is also raised as a toast notification (or a message box when toasts are unavailable). When the script is started from a hotkey, read the message from the capture log named in section 1 — every fatal line is mirrored there verbatim, so the failed run can be triaged after the fact. The folder is shown as `<redacted>` unless `HOTSHOT_VERBOSE_LOGGING=1` is set.
 
 | Message | Meaning | Action |
 |---|---|---|

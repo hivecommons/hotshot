@@ -243,6 +243,65 @@ function Show-HotshotFailureNotification {
     }
 }
 
+# --- Local diagnostic sink (issue #414) ---------------------------------------
+# The Start Menu shortcut and hotshot.ahk launch hotshot-capture.ps1 with a
+# hidden window, so its stderr — every warning and fatal message — is
+# unreachable when a hotkey capture fails. Each diagnostic line is mirrored,
+# best-effort, into a bounded per-user log. Override the location with
+# HOTSHOT_LOG_FILE and the cap (bytes) with HOTSHOT_LOG_MAX_BYTES. Like every
+# other diagnostic (#77) this stays local-only: no exporter, no network flow.
+
+function Get-HotshotLogPath {
+    [CmdletBinding()]
+    param()
+    if ($env:HOTSHOT_LOG_FILE) { return $env:HOTSHOT_LOG_FILE }
+    if (-not $env:LOCALAPPDATA) { return $null }
+    return Join-Path $env:LOCALAPPDATA 'Hotshot\capture.log'
+}
+
+function Add-HotshotDiagnosticLog {
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Best-effort local log append; failures are swallowed and never change capture behaviour.')]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Line,
+        [int]$MaxBytes = 65536
+    )
+    $path = Get-HotshotLogPath
+    if (-not $path) { return }
+    # HOTSHOT_LOG_MAX_BYTES overrides the default cap; an explicit -MaxBytes
+    # argument wins, and a non-numeric value is ignored rather than breaking
+    # the call (a broken sink must never fail a capture).
+    if (-not $PSBoundParameters.ContainsKey('MaxBytes') -and $env:HOTSHOT_LOG_MAX_BYTES -match '^\d+$') {
+        $MaxBytes = [int]$env:HOTSHOT_LOG_MAX_BYTES
+    }
+    try {
+        $dir = Split-Path -Parent $path
+        if ($dir) { [System.IO.Directory]::CreateDirectory($dir) | Out-Null }
+        [System.IO.File]::AppendAllText($path, "$Line`r`n")
+        if ((Get-Item -LiteralPath $path).Length -gt $MaxBytes) {
+            # Keep only the newest half so the log stays bounded.
+            $text = [System.IO.File]::ReadAllText($path)
+            $keep = [Math]::Max(0, $text.Length - [int]($MaxBytes / 2))
+            [System.IO.File]::WriteAllText($path, $text.Substring($keep))
+        }
+    } catch {
+        # A broken sink (read-only folder, full disk) must never fail a capture.
+    }
+}
+
+function Write-HotshotDiagnostic {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [ValidateSet('INFO', 'WARN', 'ERROR')] [string]$Severity,
+        [Parameter(Mandatory)] [string]$Event,
+        [string]$Detail
+    )
+    $line = Format-HotshotDiagnostic -Severity $Severity -Event $Event -Detail $Detail
+    Write-Warning $line
+    Add-HotshotDiagnosticLog -Line $line
+}
+
 # --- Capture orchestration (issue #129) -------------------------------------
 # The [Hotshot.Native] defaults rely on the Add-Type in hotshot-capture.ps1.
 
@@ -353,7 +412,9 @@ function Set-HotshotClipboardDataObject {
     try {
         & $SetDataObject $DataObject
     } catch {
-        Write-Warning "hotshot: could not rewrite the clipboard: $_"
+        $line = "hotshot: could not rewrite the clipboard: $_"
+        Write-Warning $line
+        Add-HotshotDiagnosticLog -Line $line
     }
 }
 
@@ -378,8 +439,8 @@ function Invoke-HotshotInjection {
             ((Test-HotshotShellMetacharacters -Path $ShotPath) -or $ShotPath -match '"')) {
             $refusal = 'injection.shell_metachars_refused'
         }
-        Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event $refusal `
-                -Detail "path=$(Get-RedactedPath -Path $ShotPath -VerboseLogging $verboseLogging)")
+        Write-HotshotDiagnostic -Severity WARN -Event $refusal `
+            -Detail "path=$(Get-RedactedPath -Path $ShotPath -VerboseLogging $verboseLogging)"
     } elseif ($TerminalHandle -ne [IntPtr]::Zero) {
         $refocused = & $SetForeground $TerminalHandle
         & $Sleep
@@ -388,23 +449,24 @@ function Invoke-HotshotInjection {
         # screenshot is already saved and on the clipboard.
         $foreground = & $GetForeground
         if ($null -eq $foreground -or [IntPtr]$foreground -ne $TerminalHandle) {
-            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' `
-                    -Detail "SetForegroundWindow=$([bool]$refocused); screenshot saved and on the clipboard")
+            Write-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' `
+                -Detail "SetForegroundWindow=$([bool]$refocused); screenshot saved and on the clipboard"
             return
         }
         $escaped = ConvertTo-SendKeysEscaped -Text $Text
         try {
             & $SendKeys $escaped
         } catch {
-            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail "$_")
+            Write-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail "$_"
         }
     } else {
-        Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.no_foreground_terminal')
+        Write-HotshotDiagnostic -Severity WARN -Event 'injection.no_foreground_terminal'
     }
 }
 
 Export-ModuleMember -Function Get-TargetCli, Get-HotshotTypedText, ConvertTo-SendKeysEscaped, `
     Get-HotshotVerboseLogging, Get-RedactedPath, Format-HotshotDiagnostic, `
     ConvertTo-HotshotToastXml, Show-HotshotFailureNotification, `
+    Get-HotshotLogPath, Add-HotshotDiagnosticLog, Write-HotshotDiagnostic, `
     Wait-HotshotClipboardImage, Get-HotshotShotPath, Resolve-HotshotDirectory, New-HotshotClipboardDataObject, `
     Set-HotshotClipboardDataObject, Invoke-HotshotInjection

@@ -1,0 +1,62 @@
+name: Release Windows MSI
+
+# Builds the per-user hotshot MSI for a tagged release, attaches it to the
+# GitHub release, and generates the winget manifest set for the
+# HiveCommons.Hotshot submission (packaging/winget/README.md). The manifest
+# submission itself stays a manual step: winget-pkgs takes one submission
+# per version, after the installer URL resolves.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  msi:
+    name: Build and attach Windows MSI
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 6.0.2
+      - name: Derive package version from the tag
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "tag $env:TAG is not v<major>.<minor>.<patch>; the MSI needs a numeric ProductVersion"
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build MSI
+        shell: pwsh
+        run: packaging/winget/build.ps1 -Version $env:VERSION -OutputPath "hotshot-$env:VERSION-x64.msi"
+      - name: Attach MSI to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --title $env:TAG --generate-notes
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release create failed with exit code $LASTEXITCODE"
+            }
+          }
+          gh release upload $env:TAG "hotshot-$env:VERSION-x64.msi" --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release upload failed with exit code $LASTEXITCODE"
+          }
+      - name: Generate winget manifest
+        shell: pwsh
+        run: packaging/winget/make-manifest.ps1 -Version $env:VERSION -MsiPath "hotshot-$env:VERSION-x64.msi" -OutputDir winget-manifest
+      - name: Upload winget manifest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifest
+          path: winget-manifest
+          if-no-files-found: error

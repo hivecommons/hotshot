@@ -4,6 +4,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- Windows: releases now carry a per-user MSI (`hotshot-<version>-x64.msi`) built from `packaging/winget/` — it installs the capture scripts to `%LOCALAPPDATA%\Hotshot` and creates the Start Menu shortcut with the Ctrl+Alt+H hotkey, exactly like `windows/install.ps1`, no elevation needed — and a tag push builds and attaches it automatically. It is the installer artifact for the `HiveCommons.Hotshot` winget package, whose manifest is generated from the built MSI; CI builds, installs, major-upgrades and uninstalls the MSI so the packaging cannot rot (#422).
+
 ### Fixed
 
 - macOS: when the screenshot folder cannot be opened, `ERROR watcher.open_failed` is now logged once per folder instead of every 30 s (with a `watcher.stopped` line each time) for as long as the app runs; `watcher.stopped` is now only logged when a live watch is dropped (#401).

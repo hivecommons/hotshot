@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WiX source for the per-user hotshot MSI — the installer artifact behind the
+  winget package (HiveCommons.Hotshot, #422).
+
+  It does what windows/install.ps1 does — copy the capture script, its module
+  and the optional AutoHotkey helper to %LOCALAPPDATA%\Hotshot, and create a
+  Start Menu shortcut with the global Ctrl+Alt+H hotkey — but as an MSI, the
+  shape winget can drive (winget's ZIP package type expects a portable .exe
+  inside the archive, which the PowerShell scripts are not).
+
+  Build with packaging/winget/build.ps1, which passes ProductVersion in from
+  the release tag; the CI job "Windows MSI packaging" builds, installs,
+  major-upgrades and uninstalls it on every PR, and asserts the installed
+  shortcut really carries the Ctrl+Alt+H hotkey.
+
+  Scope is per-user (no elevation), matching install.ps1.
+
+  The hotkey rides the MSI Shortcut table's Hotkey column: the low-order byte
+  is the virtual-key code and the high-order byte the modifier flags
+  (HOTKEYF_SHIFT 0x01, HOTKEYF_CONTROL 0x02, HOTKEYF_ALT 0x04), so
+  Ctrl+Alt+H is ((0x02|0x04) << 8) | 0x48 = 1608.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="hotshot"
+           Manufacturer="Hive Commons"
+           Version="$(ProductVersion)"
+           UpgradeCode="169AFE55-DB35-4BC3-8574-F467828939CA"
+           Scope="perUser"
+           Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed. Uninstall it before installing an older version." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Hotshot">
+        <Component Id="HotshotScripts" Guid="36CE001A-B75B-41BF-BC8-F018785E9A42">
+          <File Id="HotshotCaptureScript" Source="..\..\windows\hotshot-capture.ps1" />
+          <File Id="HotshotCaptureModule" Source="..\..\windows\HotshotCapture.psm1" />
+          <File Id="HotshotAutoHotkey" Source="..\..\windows\hotshot.ahk" />
+          <!-- Per-user component: the keypath is an HKCU value, not a file,
+               so a per-machine reinstall by another user cannot steal it. -->
+          <RegistryValue Root="HKCU" Key="Software\HiveCommons\Hotshot"
+                         Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          <!-- Same shortcut install.ps1 creates: hidden Windows PowerShell
+               running the installed capture script, minimized so no window
+               flashes, working directory = install folder. -->
+          <Shortcut Id="HotshotStartMenuShortcut"
+                    Directory="ProgramMenuFolder"
+                    Name="hotshot"
+                    Description="hotshot - screenshot straight into your AI CLI"
+                    Target="[SystemFolder]WindowsPowerShell\v1.0\powershell.exe"
+                    Arguments="-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]hotshot-capture.ps1&quot;"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Show="minimized"
+                    Hotkey="1608" />
+          <RemoveFolder Directory="INSTALLFOLDER" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Hotshot" Title="hotshot" Level="1">
+      <ComponentRef Id="HotshotScripts" />
+    </Feature>
+  </Package>
+</Wix>

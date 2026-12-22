@@ -152,7 +152,8 @@ jobs:
               Start-Sleep -Seconds (10 * $attempt)
             }
           } while ($true)
-          $r = Invoke-ScriptAnalyzer -Path windows -Recurse -Severity Error
+          $r = @(Invoke-ScriptAnalyzer -Path windows -Recurse -Severity Error) +
+               @(Invoke-ScriptAnalyzer -Path packaging -Recurse -Severity Error)
           $r | Format-Table -AutoSize
           if ($r) { exit 1 }
 
@@ -221,3 +222,97 @@ jobs:
           name: pester-coverage
           path: coverage-pester.xml
           if-no-files-found: warn
+
+  msi:
+    name: Windows MSI packaging
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 6.0.2
+      - name: Build MSI
+        shell: pwsh
+        run: packaging/winget/build.ps1 -Version 0.0.1 -OutputPath hotshot-0.0.1-x64.msi
+      - name: Install the MSI and verify files, shortcut and hotkey
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path 'hotshot-0.0.1-x64.msi').Path
+          $log = Join-Path $env:RUNNER_TEMP 'hotshot-install.log'
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -Tail 50
+            throw "msiexec install failed with exit code $($p.ExitCode)"
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Hotshot'
+          foreach ($name in @('hotshot-capture.ps1', 'HotshotCapture.psm1', 'hotshot.ahk')) {
+            if (-not (Test-Path (Join-Path $dir $name))) {
+              throw "MSI install did not deliver $name to $dir"
+            }
+          }
+          $lnk = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\hotshot.lnk'
+          if (-not (Test-Path $lnk)) {
+            throw "MSI install did not create the Start Menu shortcut at $lnk"
+          }
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+          if ($shortcut.Hotkey -ne 'Ctrl+Alt+H') {
+            throw "Start Menu shortcut hotkey is '$($shortcut.Hotkey)', expected Ctrl+Alt+H"
+          }
+      - name: Major-upgrade to a newer version in place
+        shell: pwsh
+        run: |
+          packaging/winget/build.ps1 -Version 0.0.2 -OutputPath hotshot-0.0.2-x64.msi
+          $msi = (Resolve-Path 'hotshot-0.0.2-x64.msi').Path
+          $log = Join-Path $env:RUNNER_TEMP 'hotshot-upgrade.log'
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -Tail 50
+            throw "msiexec major upgrade failed with exit code $($p.ExitCode)"
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Hotshot'
+          if (-not (Test-Path (Join-Path $dir 'hotshot-capture.ps1'))) {
+            throw 'major upgrade removed the capture script from the install dir'
+          }
+          $lnk = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\hotshot.lnk'
+          if (-not (Test-Path $lnk)) {
+            throw 'major upgrade removed the Start Menu shortcut'
+          }
+          $arp = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object { $_.DisplayName -eq 'hotshot' }
+          if (-not $arp) {
+            throw 'hotshot not found in the per-user uninstall registry after upgrade'
+          }
+          if ($arp.DisplayVersion -ne '0.0.2') {
+            throw "per-user uninstall registry shows version $($arp.DisplayVersion), expected 0.0.2"
+          }
+      - name: Uninstall removes files, shortcut and registry entry
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path 'hotshot-0.0.2-x64.msi').Path
+          $log = Join-Path $env:RUNNER_TEMP 'hotshot-uninstall.log'
+          $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -Tail 50
+            throw "msiexec uninstall failed with exit code $($p.ExitCode)"
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Hotshot'
+          if (Test-Path $dir) {
+            throw "uninstall left files behind in $dir"
+          }
+          $lnk = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\hotshot.lnk'
+          if (Test-Path $lnk) {
+            throw "uninstall left the Start Menu shortcut behind at $lnk"
+          }
+          $arp = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object { $_.DisplayName -eq 'hotshot' }
+          if ($arp) {
+            throw 'uninstall left the per-user uninstall registry entry behind'
+          }
+      - name: Generate and validate the winget manifest
+        shell: pwsh
+        run: |
+          packaging/winget/make-manifest.ps1 -Version 0.0.1 -MsiPath hotshot-0.0.1-x64.msi -OutputDir winget-manifest
+          winget validate --manifest winget-manifest --disable-interactivity
+          if ($LASTEXITCODE -ne 0) {
+            throw "winget validate failed with exit code $LASTEXITCODE"
+          }

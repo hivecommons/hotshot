@@ -359,3 +359,14 @@ jobs:
           if ($validateExit -ne 0 -and $validateExit -ne -1978335192) {
             throw "winget validate failed with exit code $validateExit"
           }
+          # The guards above are this step's whole verdict, but a pwsh step
+          # does not end with this script: the runner appends
+          # `if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }`,
+          # and no cmdlet after winget resets $LASTEXITCODE, so winget's
+          # tolerated warning code was still live at the end of the script
+          # and pwsh -Command converted the non-0/1 code into process exit
+          # 1 — the red "Windows MSI packaging" job at run 51160451721
+          # failed exactly there, after this script had completed without
+          # throwing (no exception in its log). Exit 0 explicitly once the
+          # guards have passed; every real failure above has already thrown.
+          exit 0

@@ -365,10 +365,15 @@ check "descendants: walks children (>=2 pids)" $ok
 # ==============================================================================
 # argument parsing (runs before session detection — no display needed)
 # ==============================================================================
+rm -f "$HOTSHOT_LOG_FILE"
 out="$(BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" bash "$SCRIPT" --bogus 2>&1)"
 rc=$?
 assert_eq "unknown option: exit code 2" "2" "$rc"
 case "$out" in *"unknown option '--bogus'"*) check "unknown option: message names the flag" 0 ;; *) check "unknown option: message names the flag" 1 ;; esac
+# Issue #414: a hotkey launch has no readable stderr, so the fatal line must
+# also be mirrored to the local log.
+grep -qx "hotshot: unknown option '--bogus' (try --help)" "$HOTSHOT_LOG_FILE"
+check "unknown option: fatal line is mirrored to the local log" $?
 
 out="$(BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" bash "$SCRIPT" --help 2>&1)"
 rc=$?

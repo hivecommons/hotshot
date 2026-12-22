@@ -4,6 +4,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- Linux / Windows: diagnostics and fatal `hotshot:` messages are now mirrored, best-effort, into a size-capped per-user log (`${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows; override the location with `HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`), because the documented primary launch mode is a global hotkey whose hidden window makes `stderr` unreachable — so a failed hotkey capture can be triaged after the fact instead of only from a terminal re-run. Every mirrored line keeps its existing redaction and a broken sink never fails the capture (#414).
+
 ### Fixed
 
 - Windows: a fatal capture failure (a dismissed or timed-out Snipping overlay, a screenshot folder that cannot be created, reserved in, or saved to) now raises a toast notification carrying the already-redacted `hotshot:` message, falling back to a message box where toast APIs are unavailable, so it no longer reaches only the hidden console window that the Start Menu shortcut and `hotshot.ahk` launch (#415).

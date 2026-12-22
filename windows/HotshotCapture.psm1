@@ -237,8 +237,11 @@ function Show-HotshotFailureNotification {
             & $ShowFallback $Message
         } catch {
             # The notification is best-effort: failing to surface the message
-            # must never replace the fatal error the user needs.
-            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'notify.user_failed' -Detail $_)
+            # must never replace the fatal error the user needs. Routed through
+            # Write-HotshotDiagnostic so it is mirrored to the local log like
+            # every other diagnostic (#414), even though the fatal line itself
+            # is already mirrored by Fail.
+            Write-HotshotDiagnostic -Severity WARN -Event 'notify.user_failed' -Detail $_
         }
     }
 }

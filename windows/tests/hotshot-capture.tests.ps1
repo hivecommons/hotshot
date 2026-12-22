@@ -420,6 +420,20 @@ Describe 'Show-HotshotFailureNotification' {
         $script:Warnings.Count | Should -Be 1
         "$($script:Warnings[0])" | Should -Be 'hotshot [WARN] notify.user_failed: no desktop'
     }
+
+    It 'mirrors the notify.user_failed warning to the local log (issue #414)' {
+        $script:NotifyLogFile = Join-Path $TestDrive ('notify-' + [guid]::NewGuid() + '.log')
+        $env:HOTSHOT_LOG_FILE = $script:NotifyLogFile
+        try {
+            Show-HotshotFailureNotification -Message 'capture failed' `
+                -ShowToast { param($m) throw 'no WinRT projection' } `
+                -ShowFallback { param($m) throw 'no desktop' } -WarningAction SilentlyContinue
+        } finally {
+            $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
+        }
+
+        (Get-Content -LiteralPath $script:NotifyLogFile) | Should -Be 'hotshot [WARN] notify.user_failed: no desktop'
+    }
 }
 
 # Issue #414: the shortcut and hotshot.ahk launch the capture script with a

@@ -65,27 +65,6 @@ normalize_shot_dir() {
 
 SHOT_DIR="${HOTSHOT_DIR:-$(default_pictures_dir)/hotshot}"
 
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --region) MODE="region" ;;
-        --full) MODE="full" ;;
-        --no-type) DO_TYPE=0 ;;
-        --dir)
-            shift
-            SHOT_DIR="${1:?--dir requires a directory argument}"
-            ;;
-        -h | --help)
-            awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"
-            exit 0
-            ;;
-        *)
-            echo "hotshot: unknown option '$1' (try --help)" >&2
-            exit 2
-            ;;
-    esac
-    shift
-done
-
 die() {
     local msg="hotshot: $*"
     echo "$msg" >&2
@@ -137,6 +116,32 @@ redact() {
         printf '%s' "<redacted>"
     fi
 }
+
+# --- argument parsing (after the helpers so a bad option is mirrored) --------
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --region) MODE="region" ;;
+        --full) MODE="full" ;;
+        --no-type) DO_TYPE=0 ;;
+        --dir)
+            shift
+            SHOT_DIR="${1:?--dir requires a directory argument}"
+            ;;
+        -h | --help)
+            awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"
+            exit 0
+            ;;
+        *)
+            # Same shape as die (hotshot: prefix, stderr, mirrored to the
+            # local log) but keeps the historical exit code 2.
+            msg="hotshot: unknown option '$1' (try --help)"
+            echo "$msg" >&2
+            append_log "$msg"
+            exit 2
+            ;;
+    esac
+    shift
+done
 
 # --- session type -----------------------------------------------------------
 if [ -n "${WAYLAND_DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = "wayland" ]; then

@@ -30,7 +30,10 @@ hotshot is built from source on each machine (`swift build -c release`, or `scri
 macOS:
 
 1. Relaunch with `HOTSHOT_VERBOSE_LOGGING=1` and confirm `app.launched`, then `watcher.started`.
-2. Confirm the installed app reports the expected release: `CFBundleShortVersionString` in `Hotshot.app/Contents/Info.plist` is derived by `scripts/bundle.sh` from the git tag (`v0.1.0` gives `0.1.0`), and `CFBundleVersion` is the full `git describe` string.
+2. Confirm the installed build is the rolled-back one, matching how it was installed:
+   - App bundle: `CFBundleShortVersionString` in `Hotshot.app/Contents/Info.plist` is derived by `scripts/bundle.sh` from the git tag (`v0.1.0` gives `0.1.0`), and `CFBundleVersion` is the full `git describe` string.
+   - Binary: from the good checkout, `cmp "$(command -v hotshot)" .build/release/hotshot` prints nothing. The executable has no `--version` output, so there is no version string to read; the byte comparison against the build you just made is the check. If `command -v` names a different directory than the one you reinstalled to, remove the stale copy.
+   - Homebrew: `brew list --versions hotshot` prints nothing once the uninstall in [Contain](#contain) has run. If it still prints a version, the tap's build is still linked and can shadow the binary you installed (the brew prefix comes first on `PATH` when `brew shellenv` is evaluated); rerun `brew uninstall hotshot`, then repeat the binary check to confirm which build `command -v hotshot` resolves to.
 3. Take a screenshot with the target terminal focused. The `watcher.new_screenshot` (or `pasteboard.loaded`) event appears with no error after it, and the path or image lands in the terminal.
 
 Linux and Windows (`hotshot-capture` runs once per hotkey press and logs only warnings, so there is no launch event to wait for):

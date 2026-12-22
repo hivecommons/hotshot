@@ -51,6 +51,14 @@ These lines have no event name and stop the run, so nothing reaches the terminal
 | `capture cancelled or timed out (no image appeared on the clipboard)` (Windows) | The Snipping overlay (`ms-screenclip:`) was dismissed, or no image reached the clipboard within 60 s. | If it was not cancelled on purpose, check that Snipping Tool is installed and that `ms-screenclip:` opens the overlay from Win+R. |
 | `cannot create screenshot directory`, `cannot reserve a screenshot file in`, `screenshot file was not created` (Linux), `could not save screenshot in` (Windows) | The screenshot folder is missing, not a directory, not writable, or the disk is full. On Windows the exception type follows in parentheses. | Rerun with `HOTSHOT_VERBOSE_LOGGING=1` to see the folder (and on Windows the full error), then check it is a writable directory with free space. |
 
+### AutoHotkey hotkey wrapper popup (Windows)
+
+The optional AutoHotkey wrapper (`windows/hotshot.ahk`, see `windows/README.md`) is not a capture script: when something is wrong it shows a popup titled `hotshot` instead of writing a `hotshot:` line, and no capture runs at all. The popup shows the interpolated script path in parentheses.
+
+| Message | Meaning | Action |
+|---|---|---|
+| `hotshot-capture.ps1 not found next to hotshot.ahk (<script path>)` | The wrapper found no `hotshot-capture.ps1` in its own folder (moved install, partial uninstall, or the wrapper run from a folder without the capture script), so the hotkey did nothing except show the popup. | Re-run `windows/install.ps1` so both files land in the same folder, or move the wrapper next to the installed `hotshot-capture.ps1` (by default `%LOCALAPPDATA%\Hotshot`). |
+
 ### Informational events (macOS)
 
 These info-level events show how far capture and injection progressed; they do not by themselves prove that anything appeared in the terminal. Match any following warning or error against the table above. Values such as terminal names and paths are redacted unless verbose logging is enabled.

@@ -7,6 +7,8 @@ All notable changes to hotshot are documented in this file. The format is based 
 ### Fixed
 
 - Windows: a fatal capture failure (a dismissed or timed-out Snipping overlay, a screenshot folder that cannot be created, reserved in, or saved to) now raises a toast notification carrying the already-redacted `hotshot:` message, falling back to a message box where toast APIs are unavailable, so it no longer reaches only the hidden console window that the Start Menu shortcut and `hotshot.ahk` launch (#415).
+- Runbooks: `runbooks/injection-failure.md` now covers the AutoHotkey wrapper's `hotshot-capture.ps1 not found next to hotshot.ahk` popup — shown when `windows/hotshot.ahk` cannot find the capture script beside it, so the hotkey does nothing except pop up — which previously matched no runbook entry (#433).
+- Guard: `scripts/runbook-events.sh` now also extracts the fixed text of `MsgBox "..."` popups from `*.ahk` files and requires it in a runbook, so the hotkey wrapper's user-visible failure mode can no longer drift from the runbooks unseen (#433).
 
 ## [0.2.2] - 2026-12-22
 

@@ -469,6 +469,52 @@ assert_eq "reverse-dns emitted: exit 0" 0 "$rc"
 assert_not_contains "reverse-dns emitted: identifier is not reported" "MISSING com.apple.quarantine" "$out"
 
 # ==============================================================================
+# 20. The AutoHotkey wrapper's MsgBox popup text must be quoted in a runbook;
+#     only the first quoted literal (the text before the interpolation) is required
+
+fixture ahk-quoted
+cat >"$RB/a.md" <<'EOF'
+| `app.launched` (info) | started | - |
+| `hotshot-capture.ps1 not found next to hotshot.ahk (<script path>)` (Windows popup) | wrapper could not find the capture script | - |
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/windows/hotshot.ahk" <<'EOF'
+MsgBox "hotshot-capture.ps1 not found next to hotshot.ahk (" script ")", "hotshot", "Iconx"
+EOF
+cat >"$SRC/windows/tests/hotshot.ahk" <<'EOF'
+MsgBox "a fixture popup"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "ahk quoted: exit 0" 0 "$rc"
+assert_contains "ahk quoted: MsgBox popup text before the interpolation accepted" "ok      fatal: hotshot-capture.ps1 not found next to hotshot.ahk (" "$out"
+assert_not_contains "ahk quoted: test fixtures are not scanned" "fixture popup" "$out"
+assert_eq "ahk quoted: exactly one fatal message reported" 1 "$(grep -c '^ok      fatal: ' <<<"$out")"
+
+# ==============================================================================
+# 21. An AutoHotkey MsgBox popup no runbook quotes fails the check
+
+fixture ahk-missing
+cat >"$RB/a.md" <<'EOF'
+`app.launched` is logged.
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/windows/hotshot.ahk" <<'EOF'
+MsgBox "hotshot-capture.ps1 not found next to hotshot.ahk (" script ")"
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "ahk missing: exit 1" 1 "$rc"
+assert_contains "ahk missing: names the popup text" "MISSING fatal: hotshot-capture.ps1 not found next to hotshot.ahk (" "$out"
+assert_contains "ahk missing: still reports the emitted event" "ok      app.launched" "$out"
+
+# ==============================================================================
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

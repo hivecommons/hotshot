@@ -105,9 +105,9 @@ Describe 'packaging/winget.ps1' {
         $result.ExitCode | Should -Be 0
         $manifest = Get-Content -Raw $outPath
         $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLowerInvariant()
-        $manifest | Should -Match '(?m)^PackageVersion: 1\.2\.3$'
-        $manifest | Should -Match '(?m)^  InstallerUrl: https://github\.com/hivecommons/hotshot/releases/download/v1\.2\.3/hotshot-1\.2\.3-windows\.zip$'
-        $manifest | Should -Match "(?m)^  InstallerSha256: $hash$"
+        $manifest | Should -Match '(?m)^PackageVersion: 1\.2\.3\r?$'
+        $manifest | Should -Match '(?m)^  InstallerUrl: https://github\.com/hivecommons/hotshot/releases/download/v1\.2\.3/hotshot-1\.2\.3-windows\.zip\r?$'
+        $manifest | Should -Match "(?m)^  InstallerSha256: $hash\r?$"
         $manifest | Should -Not -Match '\{\{[A-Z_]+\}\}'
     }
 
@@ -127,11 +127,11 @@ Describe 'packaging/winget.ps1' {
             $manifest | Should -Match "(?m)^$field"
         }
         # The zip installer is the hotshot.cmd launcher, exposed as `hotshot`.
-        $manifest | Should -Match '(?m)^  InstallerType: zip$'
-        $manifest | Should -Match '(?m)^  NestedInstallerType: portable$'
-        $manifest | Should -Match '(?m)^  - RelativeFilePath: hotshot\.cmd$'
-        $manifest | Should -Match '(?m)^    PortableCommandAlias: hotshot$'
-        $manifest | Should -Match "(?m)^  InstallerSha256: $(('a' * 64))$"
+        $manifest | Should -Match '(?m)^  InstallerType: zip\r?$'
+        $manifest | Should -Match '(?m)^  NestedInstallerType: portable\r?$'
+        $manifest | Should -Match '(?m)^  - RelativeFilePath: hotshot\.cmd\r?$'
+        $manifest | Should -Match '(?m)^    PortableCommandAlias: hotshot\r?$'
+        $manifest | Should -Match "(?m)^  InstallerSha256: $(('a' * 64))\r?$"
     }
 
     It 'honors an explicit installer URL and lowercases an uppercase hash' {
@@ -143,8 +143,8 @@ Describe 'packaging/winget.ps1' {
 
         $result.ExitCode | Should -Be 0
         $manifest = Get-Content -Raw $outPath
-        $manifest | Should -Match '(?m)^  InstallerUrl: https://example\.com/hotshot\.zip$'
-        $manifest | Should -Match "(?m)^  InstallerSha256: $(('a' * 64))$"
+        $manifest | Should -Match '(?m)^  InstallerUrl: https://example\.com/hotshot\.zip\r?$'
+        $manifest | Should -Match "(?m)^  InstallerSha256: $(('a' * 64))\r?$"
     }
 
     It 'fails when neither a zip nor a hash is given' {

@@ -18,8 +18,9 @@ the macOS app, Linux script, and Windows helper.
 ## Near term
 
 1. **Package distribution:** extend first-class install paths beyond Homebrew
-   on macOS, documenting follow-on candidates such as winget and distro
-   packages.
+   on macOS. The next channel is a Windows winget package, tracked in
+   #422 (installer artifact, release pipeline, manifest submission, docs);
+   Linux distro packages are the follow-on candidate after that.
 2. **Cross-platform parity (consistent behavior):** keep Linux Wayland/X11
    (Linux display systems) and Windows behavior aligned
    with macOS for clipboard modes, typed injection, warning paths, and safe

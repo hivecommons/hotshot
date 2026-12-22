@@ -93,6 +93,11 @@ Set-HotshotClipboardDataObject -DataObject $dataObj
 # --- 3. CLI detection ----------------------------------------------------------
 $cli = Get-TargetCli $termPid
 
+# INFO, not a warning (issue #416): the detected CLI decides the typed
+# format, and "the wrong thing was typed" triage needs a greppable record of
+# it. Same event name as the macOS app; the CLI name is not sensitive.
+Write-HotshotInfo -Event 'terminal.cli_detected' -Detail "cli=$cli"
+
 $text = Get-HotshotTypedText -ShotPath $shotPath -Cli $cli
 
 # --- 4. typed injection ---------------------------------------------------------

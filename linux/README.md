@@ -137,6 +137,9 @@ if only typing fails, read [focus tracking](#parity-notes) and [Logging](#loggin
 Diagnostics go to `stderr` as stable event names and severities (e.g.
 `hotshot [WARN] injection.control_chars_refused`) and normally omit the
 screenshot directory, filenames, and other local values — matching the macOS
-app. Set `HOTSHOT_VERBOSE_LOGGING=1` before running `hotshot-capture.sh` to
-include the redacted values for local debugging. This stays local only; no
-telemetry is sent anywhere.
+app. Progress is logged too: `terminal.cli_detected` records which AI CLI was
+found in the focused terminal, and `injection.typed` marks that the typed
+injection was attempted (see `runbooks/injection-failure.md` for the full
+vocabulary). Set `HOTSHOT_VERBOSE_LOGGING=1` before running
+`hotshot-capture.sh` to include the redacted values for local debugging. This
+stays local only; no telemetry is sent anywhere.

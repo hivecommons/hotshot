@@ -152,6 +152,22 @@ function Format-HotshotDiagnostic {
     return "hotshot [$Severity] $Event"
 }
 
+# Emits an INFO progress event (issue #416): the CLI detection result and the
+# injection attempt are not failures, so they must not go through
+# Write-Warning, and Write-Information is dropped unless the caller opts in.
+# The line goes to stderr like the Linux port's `log_event` (and like the
+# runbook's "events go to stderr"), so an operator can grep for it. The
+# writer is a scriptblock collaborator so tests can substitute it.
+function Write-HotshotInfo {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$Event,
+        [AllowEmptyString()] [string]$Detail,
+        [scriptblock]$WriteLine = { param($line) [Console]::Error.WriteLine($line) }
+    )
+    & $WriteLine (Format-HotshotDiagnostic -Severity INFO -Event $Event -Detail $Detail)
+}
+
 # --- Capture orchestration (issue #129) -------------------------------------
 # The [Hotshot.Native] defaults rely on the Add-Type in hotshot-capture.ps1.
 
@@ -276,7 +292,8 @@ function Invoke-HotshotInjection {
         [scriptblock]$SetForeground = { param($h) [Hotshot.Native]::SetForegroundWindow($h) },
         [scriptblock]$GetForeground = { [Hotshot.Native]::GetForegroundWindow() },
         [scriptblock]$SendKeys = { param($k) [System.Windows.Forms.SendKeys]::SendWait($k) },
-        [scriptblock]$Sleep = { Start-Sleep -Milliseconds 300 }
+        [scriptblock]$Sleep = { Start-Sleep -Milliseconds 300 },
+        [scriptblock]$WriteInfo = { param($line) [Console]::Error.WriteLine($line) }
     )
 
     $verboseLogging = Get-HotshotVerboseLogging
@@ -289,30 +306,38 @@ function Invoke-HotshotInjection {
         }
         Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event $refusal `
                 -Detail "path=$(Get-RedactedPath -Path $ShotPath -VerboseLogging $verboseLogging)")
-    } elseif ($TerminalHandle -ne [IntPtr]::Zero) {
-        $refocused = & $SetForeground $TerminalHandle
-        & $Sleep
-        # SetForegroundWindow can be refused (foreground lock, UIPI) and focus
-        # can move during the sleep; never type into some other window. The
-        # screenshot is already saved and on the clipboard.
-        $foreground = & $GetForeground
-        if ($null -eq $foreground -or [IntPtr]$foreground -ne $TerminalHandle) {
-            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' `
-                    -Detail "SetForegroundWindow=$([bool]$refocused); screenshot saved and on the clipboard")
-            return
-        }
-        $escaped = ConvertTo-SendKeysEscaped -Text $Text
-        try {
-            & $SendKeys $escaped
-        } catch {
-            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail "$_")
-        }
     } else {
-        Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.no_foreground_terminal')
+        # INFO marker before the attempt (issue #416), the counterpart of the
+        # Linux `injection.typed` and macOS `injection.ctrl_v` markers: a
+        # following WARN (focus_lost, sendkeys_failed,
+        # no_foreground_terminal) is then distinguishable from "nothing was
+        # attempted", and no WARN after it means the keys were sent.
+        & $WriteInfo (Format-HotshotDiagnostic -Severity INFO -Event 'injection.typed')
+        if ($TerminalHandle -ne [IntPtr]::Zero) {
+            $refocused = & $SetForeground $TerminalHandle
+            & $Sleep
+            # SetForegroundWindow can be refused (foreground lock, UIPI) and focus
+            # can move during the sleep; never type into some other window. The
+            # screenshot is already saved and on the clipboard.
+            $foreground = & $GetForeground
+            if ($null -eq $foreground -or [IntPtr]$foreground -ne $TerminalHandle) {
+                Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' `
+                        -Detail "SetForegroundWindow=$([bool]$refocused); screenshot saved and on the clipboard")
+                return
+            }
+            $escaped = ConvertTo-SendKeysEscaped -Text $Text
+            try {
+                & $SendKeys $escaped
+            } catch {
+                Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail "$_")
+            }
+        } else {
+            Write-Warning (Format-HotshotDiagnostic -Severity WARN -Event 'injection.no_foreground_terminal')
+        }
     }
 }
 
 Export-ModuleMember -Function Get-TargetCli, Get-HotshotTypedText, ConvertTo-SendKeysEscaped, `
-    Get-HotshotVerboseLogging, Get-RedactedPath, Format-HotshotDiagnostic, `
+    Get-HotshotVerboseLogging, Get-RedactedPath, Format-HotshotDiagnostic, Write-HotshotInfo, `
     Wait-HotshotClipboardImage, Get-HotshotShotPath, Resolve-HotshotDirectory, New-HotshotClipboardDataObject, `
     Set-HotshotClipboardDataObject, Invoke-HotshotInjection

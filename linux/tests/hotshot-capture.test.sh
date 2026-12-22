@@ -393,11 +393,19 @@ check "e2e claude: screenshot file created and echoed" $ok
 assert_eq "e2e claude: typed bracketed path" "[$shot] " "$(cat "$TYPELOG")"
 grep -q -- "-t image/png -i $shot" "$CLIPLOG"
 check "e2e claude: clipboard loaded via xclip image/png" $?
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=claude" "$TMP/e2e.err"
+check "e2e claude: cli_detected info event names the CLI" $?
+grep -q "hotshot \[INFO\] injection.typed" "$TMP/e2e.err"
+check "e2e claude: injection.typed info event emitted" $?
 
 # Focused terminal runs gemini -> @path typed.
 root="$(spawn_tree gemini)"
 shot="$(run_e2e "$root" --full 2>"$TMP/e2e.err")"
 assert_eq "e2e gemini: typed @path" "@$shot " "$(cat "$TYPELOG")"
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=gemini" "$TMP/e2e.err"
+check "e2e gemini: cli_detected info event names the CLI" $?
+grep -q "hotshot \[INFO\] injection.typed" "$TMP/e2e.err"
+check "e2e gemini: injection.typed info event emitted" $?
 
 # Relative / ~ directories are typed as absolute paths (issue #190).
 root="$(spawn_tree claude)"
@@ -420,18 +428,24 @@ assert_eq "e2e copilot: typed escaped bare path (space escaped)" "$esc " "$(cat 
 case "$(cat "$TYPELOG")" in *'\ '*) check "e2e copilot: space in dir actually escaped" 0 ;; *) check "e2e copilot: space in dir actually escaped" 1 ;; esac
 
 # Unknown CLI -> bracketed default.
-shot="$(run_e2e "$plain_root" --full)"
+shot="$(run_e2e "$plain_root" --full 2>"$TMP/e2e-unknown.err")"
 assert_eq "e2e unknown CLI: typed bracketed default" "[$shot] " "$(cat "$TYPELOG")"
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=unknown" "$TMP/e2e-unknown.err"
+check "e2e unknown CLI: cli_detected info event names the fallback" $?
 
 # --no-type suppresses injection but still captures + clipboard.
 root="$(spawn_tree claude)"
-shot="$(run_e2e "$root" --full --no-type)"
+shot="$(run_e2e "$root" --full --no-type 2>"$TMP/e2e-notype.err")"
 rc=$?
 assert_eq "e2e --no-type: exit 0" "0" "$rc"
 ok=1; [ ! -e "$TYPELOG" ] && ok=0
 check "e2e --no-type: nothing typed" $ok
 ok=1; [ -s "$shot" ] && ok=0
 check "e2e --no-type: screenshot still created" $ok
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=claude" "$TMP/e2e-notype.err"
+check "e2e --no-type: cli detection still logged" $?
+ok=1; ! grep -q "hotshot \[INFO\] injection.typed" "$TMP/e2e-notype.err" && ok=0
+check "e2e --no-type: no injection.typed event" $ok
 
 # Control character in the directory -> capture + clipboard proceed, typing refused.
 root="$(spawn_tree claude)"
@@ -446,6 +460,10 @@ ok=1; [ ! -e "$TYPELOG" ] && ok=0
 check "e2e control-char dir: nothing typed" $ok
 grep -q "injection.control_chars_refused" "$TMP/e2e-ctrl.err"
 check "e2e control-char dir: refusal warning printed" $?
+grep -q "hotshot \[INFO\] terminal.cli_detected: cli=claude" "$TMP/e2e-ctrl.err"
+check "e2e control-char dir: cli detection still logged" $?
+ok=1; ! grep -q "hotshot \[INFO\] injection.typed" "$TMP/e2e-ctrl.err" && ok=0
+check "e2e control-char dir: no injection.typed event (refused before the attempt)" $ok
 
 # Shell metacharacter in the directory -> bracketed path refused, capture proceeds.
 root="$(spawn_tree claude)"

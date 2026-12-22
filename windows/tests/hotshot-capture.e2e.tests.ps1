@@ -104,6 +104,11 @@ function Get-TargetCli {
     return $env:HOTSHOT_TEST_CLI
 }
 
+function Write-HotshotInfo {
+    param([string]$Event, [string]$Detail)
+    Write-StubCall 'Write-HotshotInfo' @{ Event = $Event; Detail = $Detail }
+}
+
 function Get-HotshotTypedText {
     param([string]$ShotPath, [string]$Cli)
     Write-StubCall 'Get-HotshotTypedText' @{ ShotPath = $ShotPath; Cli = $Cli }
@@ -122,7 +127,7 @@ function Invoke-HotshotInjection {
 
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     Get-HotshotVerboseLogging, Get-RedactedPath, New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection
+    Get-HotshotTypedText, Invoke-HotshotInjection, Write-HotshotInfo
 '@
 
     # Defined in the child's top scope, so the script resolves Start-Process
@@ -246,12 +251,19 @@ Describe 'hotshot-capture.ps1' {
             $inject[0].NoType | Should -BeFalse
         }
 
+        It 'logs the detected CLI as a terminal.cli_detected INFO event (issue #416)' {
+            $info = Get-StubCall 'Write-HotshotInfo'
+            $info.Count | Should -Be 1
+            $info[0].Event | Should -Be 'terminal.cli_detected'
+            $info[0].Detail | Should -Be 'cli=claude'
+        }
+
         It 'runs the steps in contract order: overlay, wait, save, clipboard, detect, inject' {
             $order = @(Read-StubCallLog | ForEach-Object { $_.fn })
             $order | Should -Be @(
                 'Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save',
                 'New-HotshotClipboardDataObject', 'Set-HotshotClipboardDataObject',
-                'Get-TargetCli', 'Get-HotshotTypedText', 'Invoke-HotshotInjection'
+                'Get-TargetCli', 'Write-HotshotInfo', 'Get-HotshotTypedText', 'Invoke-HotshotInjection'
             )
         }
     }

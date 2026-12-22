@@ -69,6 +69,8 @@ $r.redacted = Get-RedactedPath -Path 'C:\Shots\secret.png' -VerboseLogging $fals
 $r.revealed = Get-RedactedPath -Path 'C:\Shots\secret.png' -VerboseLogging $true
 $r.diag = Format-HotshotDiagnostic -Severity WARN -Event 'injection.focus_lost' -Detail 'SetForegroundWindow=False'
 $r.diagNoDetail = Format-HotshotDiagnostic -Severity INFO -Event 'capture.saved'
+# Default writer goes to the child's real stderr; asserted by the tests below.
+Write-HotshotInfo -Event 'injection.typed'
 $r.resolveTilde = Resolve-HotshotDirectory -Dir '~\shots'
 $r.resolveRelative = Resolve-HotshotDirectory -Dir 'rel\shots'
 $r.resolveAbsolute = Resolve-HotshotDirectory -Dir 'C:\Shots\..\Other\'
@@ -132,6 +134,7 @@ function Get-HotshotShotPath { param([string]$Dir) Write-StubCall 'Get-HotshotSh
 function New-HotshotClipboardDataObject { param([object]$Image, [string]$ShotPath) Write-StubCall 'New-HotshotClipboardDataObject'; return $ShotPath }
 function Set-HotshotClipboardDataObject { param([object]$DataObject) Write-StubCall 'Set-HotshotClipboardDataObject' }
 function Get-TargetCli { param([uint32]$RootPid) Write-StubCall 'Get-TargetCli'; return 'claude' }
+function Write-HotshotInfo { param([string]$Event, [string]$Detail) Write-StubCall "Write-HotshotInfo:$Event" }
 function Get-HotshotTypedText { param([string]$ShotPath, [string]$Cli) Write-StubCall 'Get-HotshotTypedText'; return "[$ShotPath] " }
 function Invoke-HotshotInjection {
     param([string]$Text, [IntPtr]$TerminalHandle, [switch]$NoType, [string]$ShotPath)
@@ -140,7 +143,7 @@ function Invoke-HotshotInjection {
 }
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection
+    Get-HotshotTypedText, Invoke-HotshotInjection, Write-HotshotInfo
 '@
 
     # Driver for the entry script: shadows Start-Process (functions win over
@@ -215,6 +218,10 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got.diagNoDetail | Should -Be 'hotshot [INFO] capture.saved'
         }
 
+        It 'writes INFO diagnostic lines to stderr (issue #416), like the pwsh host' {
+            $script:Result.Stderr | Should -Match 'hotshot \[INFO\] injection\.typed'
+        }
+
         It 'resolves ~, relative and absolute directories to the same full paths' {
             $script:Got.resolveTilde | Should -Be ([IO.Path]::GetFullPath((Join-Path $HOME 'shots')))
             # Anchored to the child's own cwd: the temp path may be an 8.3 short
@@ -285,7 +292,7 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             Read-StubCallLog | Should -Be @(
                 'Start-Process:ms-screenclip:', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save',
                 'New-HotshotClipboardDataObject', 'Set-HotshotClipboardDataObject',
-                'Get-TargetCli', 'Get-HotshotTypedText', 'Invoke-HotshotInjection', "typed:[$script:ExpectedShot] "
+                'Get-TargetCli', 'Write-HotshotInfo:terminal.cli_detected', 'Get-HotshotTypedText', 'Invoke-HotshotInjection', "typed:[$script:ExpectedShot] "
             )
         }
 

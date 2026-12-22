@@ -356,6 +356,38 @@ Describe 'Format-HotshotDiagnostic' {
     }
 }
 
+Describe 'Write-HotshotInfo' {
+    BeforeEach {
+        $script:Lines = [System.Collections.Generic.List[string]]::new()
+    }
+
+    It 'writes a formatted INFO line with detail through the writer seam' {
+        Write-HotshotInfo -Event 'terminal.cli_detected' -Detail 'cli=claude' `
+            -WriteLine { param($l) $script:Lines.Add($l) }
+
+        $script:Lines | Should -Be @('hotshot [INFO] terminal.cli_detected: cli=claude')
+    }
+
+    It 'omits the detail suffix when no detail is given' {
+        Write-HotshotInfo -Event 'injection.typed' -WriteLine { param($l) $script:Lines.Add($l) }
+
+        $script:Lines | Should -Be @('hotshot [INFO] injection.typed')
+    }
+
+    It 'writes the formatted line to stderr by default (issue #416: greppable progress events)' {
+        $writer = [IO.StringWriter]::new()
+        $oldError = [Console]::Error
+        [Console]::SetError($writer)
+        try {
+            Write-HotshotInfo -Event 'injection.typed'
+        } finally {
+            [Console]::SetError($oldError)
+        }
+
+        $writer.ToString() | Should -Be "hotshot [INFO] injection.typed$([Environment]::NewLine)"
+    }
+}
+
 Describe 'Wait-HotshotClipboardImage' {
     BeforeEach {
         $script:Seq = [System.Collections.Generic.Queue[uint32]]::new()
@@ -563,6 +595,7 @@ Describe 'Invoke-HotshotInjection' {
             GetForeground = { [IntPtr]42 }
             SendKeys      = { param($k) $script:Calls.Add("send:$k") }
             Sleep         = { $script:Calls.Add('sleep') }
+            WriteInfo     = { param($l) $script:Calls.Add("info:$l") }
         }
         $script:Hwnd = [IntPtr]42
         $env:HOTSHOT_VERBOSE_LOGGING = $null
@@ -577,7 +610,35 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a+b.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a+b.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep', 'send:{[}C:\Shots\a{+}b.png{]} ')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep', 'send:{[}C:\Shots\a{+}b.png{]} ')
+        $w | Should -BeNullOrEmpty
+    }
+
+    It 'emits the injection.typed INFO marker before refocusing and typing (issue #416)' {
+        $fakes = $script:Fakes
+        Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
+            @fakes -WarningVariable w -WarningAction SilentlyContinue
+
+        $script:Calls[0] | Should -Be 'info:hotshot [INFO] injection.typed'
+        $script:Calls.IndexOf('foreground:42') | Should -BeGreaterThan 0
+        $w | Should -BeNullOrEmpty
+    }
+
+    It 'writes the injection.typed INFO line to stderr by default' {
+        $fakes = $script:Fakes.Clone()
+        $fakes.Remove('WriteInfo')
+        $writer = [IO.StringWriter]::new()
+        $oldError = [Console]::Error
+        [Console]::SetError($writer)
+        try {
+            Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
+                @fakes -WarningVariable w -WarningAction SilentlyContinue
+        } finally {
+            [Console]::SetError($oldError)
+        }
+
+        $writer.ToString() | Should -Be "hotshot [INFO] injection.typed$([Environment]::NewLine)"
+        $script:Calls | Should -Be @('foreground:42', 'sleep', 'send:{[}C:\Shots\a.png{]} ')
         $w | Should -BeNullOrEmpty
     }
 
@@ -640,7 +701,7 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle ([IntPtr]::Zero) -ShotPath 'C:\Shots\a.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls.Count | Should -Be 0
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed')
         "$w" | Should -Be 'hotshot [WARN] injection.no_foreground_terminal'
     }
 
@@ -651,7 +712,7 @@ Describe 'Invoke-HotshotInjection' {
                 @fakes -WarningVariable w -WarningAction SilentlyContinue
             $script:Warnings = $w } | Should -Not -Throw
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep')
         "$($script:Warnings)" | Should -Be 'hotshot [WARN] injection.sendkeys_failed: access denied'
     }
 
@@ -662,7 +723,7 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep')
         "$w" | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=False; screenshot saved and on the clipboard'
     }
 
@@ -672,7 +733,7 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep')
         "$w" | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=True; screenshot saved and on the clipboard'
     }
 
@@ -682,7 +743,7 @@ Describe 'Invoke-HotshotInjection' {
         Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
             @fakes -WarningVariable w -WarningAction SilentlyContinue
 
-        $script:Calls | Should -Be @('foreground:42', 'sleep', 'send:{[}C:\Shots\a.png{]} ')
+        $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep', 'send:{[}C:\Shots\a.png{]} ')
         $w | Should -BeNullOrEmpty
     }
 }

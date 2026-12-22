@@ -339,6 +339,11 @@ classify_cli() { # $1 = root pid; echoes "claude" | "plain" | "gemini" | "unknow
 
 CLI="unknown"
 [ -n "$FOCUS_PID" ] && CLI="$(classify_cli "$FOCUS_PID")"
+# INFO, not WARN (issue #416): the detected CLI decides the typed format, and
+# "it typed the wrong thing" triage needs a greppable record of it. Same event
+# name as the macOS app; the CLI name is not sensitive (the terminal itself
+# stays unidentified, as macOS keeps its identifier redacted).
+log_event INFO terminal.cli_detected "cli=$CLI"
 
 # Backslash-escape the same special characters the macOS app escapes.
 shell_escape() {
@@ -399,6 +404,11 @@ esac
 
 # --- 4. typed injection ------------------------------------------------------
 if [ "$DO_TYPE" = 1 ]; then
+    # Bounded INFO marker (issue #416), the counterpart of the macOS
+    # `injection.ctrl_v` marker: a following WARN (focus_lost, a typing-tool
+    # failure) is then distinguishable from "nothing was attempted", and no
+    # WARN after it means the text was typed.
+    log_event INFO injection.typed
     if [ "$SESSION" = "x11" ]; then
         if have xdotool; then
             # Never type into whatever window happens to be focused when the

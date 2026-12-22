@@ -108,6 +108,9 @@ to choose a destination folder.
 
 Diagnostics are written as stable event names and severities and normally
 omit the screenshot directory, filenames, and other local values — matching
-the macOS app. Set the `HOTSHOT_VERBOSE_LOGGING=1` environment variable
-before running `hotshot-capture.ps1` to include the redacted values for
-local debugging. This stays local only; no telemetry is sent anywhere.
+the macOS app. Progress is logged too: `terminal.cli_detected` records which
+AI CLI was found in the focused terminal, and `injection.typed` marks that
+the typed injection was attempted (see `runbooks/injection-failure.md` for
+the full vocabulary). Set the `HOTSHOT_VERBOSE_LOGGING=1` environment
+variable before running `hotshot-capture.ps1` to include the redacted values
+for local debugging. This stays local only; no telemetry is sent anywhere.

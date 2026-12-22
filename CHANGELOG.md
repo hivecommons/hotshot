@@ -4,6 +4,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- Linux/Windows: the capture scripts now emit INFO progress events — `terminal.cli_detected` (which AI CLI was detected in the focused terminal) and `injection.typed` (the typed injection is about to run) — matching the macOS informational events, so a Linux or Windows report can be triaged against `runbooks/injection-failure.md` with greppable evidence instead of only a transient desktop notification (#416).
+
 ### Fixed
 
 - macOS: when the screenshot folder cannot be opened, `ERROR watcher.open_failed` is now logged once per folder instead of every 30 s (with a `watcher.stopped` line each time) for as long as the app runs; `watcher.stopped` is now only logged when a live watch is dropped (#401).

@@ -79,15 +79,36 @@ $productCode = Get-MsiProperty -MsiPath $MsiPath -Property 'ProductCode'
 $upgradeCode = Get-MsiProperty -MsiPath $MsiPath -Property 'UpgradeCode'
 $installerUrl = "https://github.com/hivecommons/hotshot/releases/download/v$Version/hotshot-$Version-x64.msi"
 
+# winget manifest spec version the generated YAMLs are written against. It
+# feeds both the ManifestVersion field and the yaml-language-server schema
+# header below, so the two cannot drift.
+$manifestSpecVersion = '1.28.0'
+
+# Each manifest file must start with a `# yaml-language-server: $schema=...`
+# header pointing at the schema for its own type and spec version. winget
+# validate warns ("Schema header not found") on a file without one and then
+# exits APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_WARNING (0x8A150028) even
+# though validation "succeeded with warnings" — the red "Windows MSI
+# packaging" job at run 51147159946 — so the headers are part of the
+# generated set, as wingetcreate writes them too.
+function Get-SchemaHeader {
+    param([Parameter(Mandatory = $true)][string]$ManifestType)
+    "# yaml-language-server: `$schema=https://aka.ms/winget-manifest.$ManifestType.$manifestSpecVersion.schema.json"
+}
+
 $versionYaml = @"
+$(Get-SchemaHeader -ManifestType 'version')
+
 PackageIdentifier: HiveCommons.Hotshot
 PackageVersion: $Version
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.28.0
+ManifestVersion: $manifestSpecVersion
 "@
 
 $installerYaml = @"
+$(Get-SchemaHeader -ManifestType 'installer')
+
 PackageIdentifier: HiveCommons.Hotshot
 PackageVersion: $Version
 InstallerType: msi
@@ -103,10 +124,12 @@ Installers:
     Publisher: Hive Commons
     UpgradeCode: '$upgradeCode'
 ManifestType: installer
-ManifestVersion: 1.28.0
+ManifestVersion: $manifestSpecVersion
 "@
 
 $localeYaml = @"
+$(Get-SchemaHeader -ManifestType 'defaultLocale')
+
 PackageIdentifier: HiveCommons.Hotshot
 PackageVersion: $Version
 PackageLocale: en-US
@@ -123,7 +146,7 @@ Tags:
 - terminal
 - ai
 ManifestType: defaultLocale
-ManifestVersion: 1.28.0
+ManifestVersion: $manifestSpecVersion
 "@
 
 $files = @{

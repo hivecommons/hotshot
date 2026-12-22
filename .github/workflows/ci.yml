@@ -255,7 +255,14 @@ jobs:
             throw "MSI install did not create the Start Menu shortcut at $lnk"
           }
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
-          if ($shortcut.Hotkey -ne 'Ctrl+Alt+H') {
+          # WScript.Shell serializes the modifier order itself — it reports
+          # Alt+Ctrl+H for the Ctrl+Alt+H chord the MSI writes (hotkey word
+          # 1608 = HOTKEYF_CONTROL|HOTKEYF_ALT << 8 | 'H') — so compare the
+          # key and the modifier set, not the literal string.
+          $parts = @($shortcut.Hotkey -split '\+')
+          $key = $parts[-1]
+          $mods = @($parts[0..($parts.Count - 2)] | Sort-Object) -join '+'
+          if ($key -ne 'H' -or $mods -ne 'Alt+Ctrl') {
             throw "Start Menu shortcut hotkey is '$($shortcut.Hotkey)', expected Ctrl+Alt+H"
           }
       - name: Major-upgrade to a newer version in place

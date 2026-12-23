@@ -9,7 +9,10 @@ name: Release
 # merge; workflow_dispatch re-runs it on demand. When `cut` publishes a
 # release it outputs the tag, and the windows-msi job calls
 # release-windows.yml for it: a tag pushed with the default GITHUB_TOKEN
-# never starts that workflow's own `push: tags` trigger.
+# never starts that workflow's own `push: tags` trigger. The tap bump runs in
+# its own job beside windows-msi, not inside the release job: a rerun of
+# `cut` after a release is published writes no tag output, so a transient
+# tap failure inside the release job would have skipped the MSI for good.
 on:
   push:
     branches: [main]
@@ -25,7 +28,7 @@ concurrency:
 
 jobs:
   release:
-    name: Tag, release, bump the Homebrew tap
+    name: Tag and release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -41,6 +44,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh cut
+
+  tap:
+    name: Bump the Homebrew tap
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Reads CHANGELOG.md only; tap writes use HOTSHOT_TAP_TOKEN, not this
+    # repository's GITHUB_TOKEN.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Open the Homebrew tap bump PR
         env:
           # A token that can push branches and open PRs on

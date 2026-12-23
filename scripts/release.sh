@@ -31,7 +31,7 @@
 #   HOTSHOT_TAP_REPO    tap repository for the bump PR
 #   HOTSHOT_TAP_REMOTE  git remote to clone the tap from (tests use a path)
 #   HOTSHOT_TAP_TOKEN   token for tap writes; empty skips the tap command
-#   HOTSHOT_GIT_NAME    tagger/commiter identity for the automation
+#   HOTSHOT_GIT_NAME    tagger/committer identity for the automation
 #   HOTSHOT_GIT_EMAIL
 #   GITHUB_OUTPUT       when set (GitHub Actions), `cut` appends tag=vX.Y.Z
 #                       after publishing a release, so the workflow can call
@@ -182,12 +182,18 @@ cmd_tap() {
         return 0
     fi
     cat >"$WORK/pr-body.md" <<EOF
-Bumps \`Formula/hotshot.rb\` to the [$tag](https://github.com/$REPO/releases/tag/$tag) source tarball, released automatically from the hotshot CHANGELOG.
+Bumps \`Formula/hotshot.rb\` to the
+[$tag](https://github.com/$REPO/releases/tag/$tag) source tarball,
+released automatically from the hotshot CHANGELOG.
 
 - url: \`$tarball\`
 - sha256: \`$sha\`
 
-This is step 3 of the hand-maintained-formula checklist in \`Formula/README.md\`; the tap's \`hotshot.yml\` workflow runs the style, audit, build-from-source and test steps (4) on this PR. If \`Package.swift\` raised its tools version or platform floor since the last bump, adjust \`depends_on\` here before merging.
+This is step 3 of the hand-maintained-formula checklist in
+\`Formula/README.md\`; the tap's \`hotshot.yml\` workflow runs the style,
+audit, build-from-source and test steps (4) on this PR. If
+\`Package.swift\` raised its tools version or platform floor since the
+last bump, adjust \`depends_on\` here before merging.
 
 Closes the tap's "hotshot formula behind upstream" tracking issue if one is open.
 EOF

@@ -152,7 +152,8 @@ jobs:
               Start-Sleep -Seconds (10 * $attempt)
             }
           } while ($true)
-          $r = Invoke-ScriptAnalyzer -Path windows -Recurse -Severity Error
+          $r = @(Invoke-ScriptAnalyzer -Path windows -Recurse -Severity Error) +
+               @(Invoke-ScriptAnalyzer -Path packaging -Recurse -Severity Error)
           $r | Format-Table -AutoSize
           if ($r) { exit 1 }
 
@@ -221,3 +222,151 @@ jobs:
           name: pester-coverage
           path: coverage-pester.xml
           if-no-files-found: warn
+
+  msi:
+    name: Windows MSI packaging
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 6.0.2
+      - name: Build MSI
+        shell: pwsh
+        run: packaging/winget/build.ps1 -Version 0.0.1 -OutputPath hotshot-0.0.1-x64.msi
+      - name: Install the MSI and verify files, shortcut and hotkey
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path 'hotshot-0.0.1-x64.msi').Path
+          $log = Join-Path $env:RUNNER_TEMP 'hotshot-install.log'
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -Tail 50
+            throw "msiexec install failed with exit code $($p.ExitCode)"
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Hotshot'
+          foreach ($name in @('hotshot-capture.ps1', 'HotshotCapture.psm1', 'hotshot.ahk')) {
+            if (-not (Test-Path (Join-Path $dir $name))) {
+              throw "MSI install did not deliver $name to $dir"
+            }
+          }
+          $lnk = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\hotshot.lnk'
+          if (-not (Test-Path $lnk)) {
+            throw "MSI install did not create the Start Menu shortcut at $lnk"
+          }
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+          # WScript.Shell serializes the modifier order itself — it reports
+          # Alt+Ctrl+H for the Ctrl+Alt+H chord the MSI writes (hotkey word
+          # 1608 = HOTKEYF_CONTROL|HOTKEYF_ALT << 8 | 'H') — so compare the
+          # key and the modifier set, not the literal string.
+          $parts = @($shortcut.Hotkey -split '\+')
+          $key = $parts[-1]
+          $mods = @($parts[0..($parts.Count - 2)] | Sort-Object) -join '+'
+          if ($key -ne 'H' -or $mods -ne 'Alt+Ctrl') {
+            throw "Start Menu shortcut hotkey is '$($shortcut.Hotkey)', expected Ctrl+Alt+H"
+          }
+      - name: Major-upgrade to a newer version in place
+        shell: pwsh
+        run: |
+          packaging/winget/build.ps1 -Version 0.0.2 -OutputPath hotshot-0.0.2-x64.msi
+          $msi = (Resolve-Path 'hotshot-0.0.2-x64.msi').Path
+          $log = Join-Path $env:RUNNER_TEMP 'hotshot-upgrade.log'
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -Tail 50
+            throw "msiexec major upgrade failed with exit code $($p.ExitCode)"
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Hotshot'
+          if (-not (Test-Path (Join-Path $dir 'hotshot-capture.ps1'))) {
+            throw 'major upgrade removed the capture script from the install dir'
+          }
+          $lnk = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\hotshot.lnk'
+          if (-not (Test-Path $lnk)) {
+            throw 'major upgrade removed the Start Menu shortcut'
+          }
+          # The Windows Installer service publishes the Add/Remove Programs
+          # entry for an MSI under HKLM even when the install context is
+          # per-user (microsoft/winget-cli#3011): HKCU\...\Uninstall holds
+          # entries per-user applications write themselves and does not exist
+          # on a clean runner, so asserting there failed on a correct install.
+          # The per-user context itself is asserted above, by the
+          # %LOCALAPPDATA% files and the user-profile Start Menu shortcut.
+          $arpRoot = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          $arp = @(Get-ChildItem $arpRoot -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ItemProperty $_.PSPath } |
+            Where-Object { $_.DisplayName -eq 'hotshot' })
+          if ($arp.Count -ne 1) {
+            throw "expected exactly one hotshot ARP entry after the major upgrade (0.0.2's replacing 0.0.1's), found $($arp.Count) under $arpRoot"
+          }
+          if ($arp[0].DisplayVersion -ne '0.0.2') {
+            throw "uninstall registry shows version $($arp[0].DisplayVersion), expected 0.0.2"
+          }
+      - name: Uninstall removes files, shortcut and registry entry
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path 'hotshot-0.0.2-x64.msi').Path
+          $log = Join-Path $env:RUNNER_TEMP 'hotshot-uninstall.log'
+          $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -Tail 50
+            throw "msiexec uninstall failed with exit code $($p.ExitCode)"
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Hotshot'
+          if (Test-Path $dir) {
+            throw "uninstall left files behind in $dir"
+          }
+          $lnk = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\hotshot.lnk'
+          if (Test-Path $lnk) {
+            throw "uninstall left the Start Menu shortcut behind at $lnk"
+          }
+          # Same hive as the upgrade step: the installer service publishes
+          # per-user MSI ARP entries under HKLM, not HKCU.
+          $arpRoot = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          $arp = @(Get-ChildItem $arpRoot -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ItemProperty $_.PSPath } |
+            Where-Object { $_.DisplayName -eq 'hotshot' })
+          if ($arp.Count -ne 0) {
+            throw "uninstall left $($arp.Count) hotshot ARP entries behind under $arpRoot"
+          }
+      - name: Generate and validate the winget manifest
+        shell: pwsh
+        run: |
+          packaging/winget/make-manifest.ps1 -Version 0.0.1 -MsiPath hotshot-0.0.1-x64.msi -OutputDir winget-manifest
+          # winget validate exits 0x8A150028 (-1978335192,
+          # APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_WARNING) when
+          # validation "succeeded with warnings". The only warning this set
+          # can carry on this runner is the schema-header URL one: the
+          # runner's in-box winget never self-updates (Windows Server has no
+          # Store) and predates manifest spec versions newer than its newest
+          # embedded schema, so it compares the header URL against an older
+          # schema's $id and warns even though the generated header is
+          # exactly what current winget-pkgs manifests carry. That warning
+          # is a client-version artifact, not a manifest defect, so exactly
+          # it is tolerated; every other warning and every error still
+          # fails the job (the schema-header-not-found,
+          # header-type-mismatch and header-version-mismatch warnings all
+          # still fail, so a broken generator cannot slip through).
+          $validateOutput = winget validate --manifest winget-manifest --disable-interactivity 2>&1 | Out-String
+          $validateExit = $LASTEXITCODE
+          Write-Host $validateOutput
+          $unexpectedWarnings = @($validateOutput -split '\r?\n' |
+            Where-Object { $_ -like 'Manifest Warning: *' -and
+                            -not ($_.Contains('The schema header URL does not match the expected pattern') -and
+                                  $_.Contains('https://aka.ms/winget-manifest.')) })
+          if ($unexpectedWarnings.Count -gt 0) {
+            throw "winget validate emitted unexpected warnings: $($unexpectedWarnings -join ' | ')"
+          }
+          if ($validateExit -ne 0 -and $validateExit -ne -1978335192) {
+            throw "winget validate failed with exit code $validateExit"
+          }
+          # The guards above are this step's whole verdict, but a pwsh step
+          # does not end with this script: the runner appends
+          # `if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }`,
+          # and no cmdlet after winget resets $LASTEXITCODE, so winget's
+          # tolerated warning code was still live at the end of the script
+          # and pwsh -Command converted the non-0/1 code into process exit
+          # 1 — the red "Windows MSI packaging" job at run 51160451721
+          # failed exactly there, after this script had completed without
+          # throwing (no exception in its log). Exit 0 explicitly once the
+          # guards have passed; every real failure above has already thrown.
+          exit 0

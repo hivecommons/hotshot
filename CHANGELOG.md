@@ -7,6 +7,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 ### Added
 
 - Linux / Windows: diagnostics and fatal `hotshot:` messages are now mirrored, best-effort, into a size-capped per-user log (`${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows; override the location with `HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`), because the documented primary launch mode is a global hotkey whose hidden window makes `stderr` unreachable — so a failed hotkey capture can be triaged after the fact instead of only from a terminal re-run. Every mirrored line keeps its existing redaction and a broken sink never fails the capture (#414).
+- Windows: releases now carry a per-user MSI (`hotshot-<version>-x64.msi`) built from `packaging/winget/` — it installs the capture scripts to `%LOCALAPPDATA%\Hotshot` and creates the Start Menu shortcut with the Ctrl+Alt+H hotkey, exactly like `windows/install.ps1`, no elevation needed — and a tag push builds and attaches it automatically. It is the installer artifact for the `HiveCommons.Hotshot` winget package, whose manifest is generated from the built MSI; CI builds, installs, major-upgrades and uninstalls the MSI so the packaging cannot rot (#422).
 
 ### Fixed
 

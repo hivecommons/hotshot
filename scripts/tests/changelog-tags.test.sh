@@ -75,9 +75,11 @@ fixture() {
     g commit -q -m seed
 }
 
-# git with a fixed identity, scoped to the current fixture's repository.
+# git with a fixed identity and signing disabled (a host with commit.gpgsign
+# or tag.gpgsign turned on must not break the fixtures), scoped to the
+# current fixture's repository.
 g() {
-    git -c user.email=hotshot@example.invalid -c user.name=hotshot -C "$REPO" "$@"
+    git -c user.email=hotshot@example.invalid -c user.name=hotshot -c commit.gpgsign=false -c tag.gpgsign=false -C "$REPO" "$@"
 }
 
 # ==============================================================================

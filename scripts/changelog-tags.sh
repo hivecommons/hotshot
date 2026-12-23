@@ -21,7 +21,9 @@
 # (a shallow clone, say) cannot pass vacuously: fetch them with
 # `git fetch --tags` (CI's actions/checkout passes fetch-tags: true).
 #
-# Prints one `ok`/`MISSING` line per tag and exits 1 if any are missing.
+# Prints an `ok`/`MISSING` line per tag per check — the working tree's
+# CHANGELOG.md and the CHANGELOG.md at the tagged commit, two lines per tag
+# — and exits 1 if any are missing.
 #
 # Usage: bash scripts/changelog-tags.sh [REPO_DIR]   (default: repo root)
 set -u

@@ -10,7 +10,7 @@ hotshot is built from source on each machine (`scripts/build.sh`, or `scripts/bu
 
 ## Contain
 
-1. Find the last good version: list tags with `git tag --sort=-v:refname` and pick the previous release tag. Between releases, use `git log --oneline` or the last green commit of CI on `main`.
+1. Find the last good version: list tags with `git tag --sort=-v:refname` and pick the previous release tag. Each tag's `CHANGELOG.md` section says what that tag changed (`scripts/changelog-tags.sh` in CI keeps the tags and the sections consistent). Between releases, use `git log --oneline` or the last green commit of CI on `main`.
 2. Check out the previous tag and rebuild. Use a detached checkout so your branch is untouched:
    ```sh
    git fetch origin

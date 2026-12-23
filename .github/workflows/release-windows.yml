@@ -1,10 +1,11 @@
-name: Release Windows MSI
+name: Release
 
-# Builds the per-user hotshot MSI for a tagged release, attaches it to the
-# GitHub release, and generates the winget manifest set for the
-# HiveCommons.Hotshot submission (packaging/winget/README.md). The manifest
-# submission itself stays a manual step: winget-pkgs takes one submission
-# per version, after the installer URL resolves.
+# Release workflow for a tagged release: first the changelog gate, then the
+# per-user hotshot MSI, attached to the GitHub release, plus the winget
+# manifest set for the HiveCommons.Hotshot submission
+# (packaging/winget/README.md). The manifest submission itself stays a
+# manual step: winget-pkgs takes one submission per version, after the
+# installer URL resolves.
 #
 # Triggers:
 #   push (tags v*)          a tag pushed by a person or a PAT fires this
@@ -43,8 +44,27 @@ permissions:
   contents: write
 
 jobs:
+  changelog:
+    name: Changelog guard (tag and CHANGELOG.md agree)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build from the tagged commit, whatever way the run was started
+          # (same ref rule as the msi job below). Full history: the guard
+          # reads CHANGELOG.md at every tagged commit, and a depth-1
+          # checkout carries no other tags.
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Every release tag has its CHANGELOG.md section
+        run: bash scripts/changelog-tags.sh
   msi:
     name: Build and attach Windows MSI
+    needs: changelog
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

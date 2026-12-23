@@ -8,7 +8,7 @@
 #
 # Floors (percent) are overridable: HOTSHOT_FLOOR_CAPTURE, HOTSHOT_FLOOR_INSTALL,
 # HOTSHOT_FLOOR_BUNDLE, HOTSHOT_FLOOR_BUILD, HOTSHOT_FLOOR_SMOKE,
-# HOTSHOT_FLOOR_RUNBOOK_EVENTS.
+# HOTSHOT_FLOOR_RUNBOOK_EVENTS, HOTSHOT_FLOOR_CHANGELOG_TAGS.
 #
 # Also fails when a shell script escapes the gates: every *.sh in the repo
 # must be in SUITES (test suites) or GATED (scripts with a floor), and on
@@ -24,6 +24,7 @@ FLOOR_BUNDLE="${HOTSHOT_FLOOR_BUNDLE:-95}"
 FLOOR_BUILD="${HOTSHOT_FLOOR_BUILD:-95}"
 FLOOR_SMOKE="${HOTSHOT_FLOOR_SMOKE:-95}"
 FLOOR_RUNBOOK_EVENTS="${HOTSHOT_FLOOR_RUNBOOK_EVENTS:-95}"
+FLOOR_CHANGELOG_TAGS="${HOTSHOT_FLOOR_CHANGELOG_TAGS:-95}"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -79,6 +80,7 @@ SUITES=(
     scripts/tests/build.test.sh
     scripts/tests/smoke.test.sh
     scripts/tests/runbook-events.test.sh
+    scripts/tests/changelog-tags.test.sh
 )
 GATED=(
     "linux/hotshot-capture.sh $FLOOR_CAPTURE"
@@ -87,6 +89,7 @@ GATED=(
     "scripts/build.sh $FLOOR_BUILD"
     "scripts/smoke.sh $FLOOR_SMOKE"
     "scripts/runbook-events.sh $FLOOR_RUNBOOK_EVENTS"
+    "scripts/changelog-tags.sh $FLOOR_CHANGELOG_TAGS"
 )
 
 for suite in "${SUITES[@]}"; do

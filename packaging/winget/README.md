@@ -52,7 +52,7 @@ pushed by a workflow using that token — as the release automation's
 `scripts/release.sh cut` (#436) does, via a plain `git push` with the
 checkout's default credential — does **not** fire the tag-push trigger. A tag cut that
 way needs the MSI workflow dispatched by hand with the tag (Actions →
-Release Windows MSI → Run workflow), or the release workflow calling it via
+Release → Run workflow), or the release workflow calling it via
 `workflow_call`, until that wiring lands; a tag pushed by a person (or any
 PAT) fires it directly.
 

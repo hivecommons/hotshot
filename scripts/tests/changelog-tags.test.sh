@@ -160,6 +160,35 @@ assert_contains "sections: at-tag check reported" "ok      v0.2.0 (section prese
 assert_eq "sections: exactly two ok lines per tag" 6 "$(grep -c '^ok ' <<<"$out")"
 
 # ==============================================================================
+# 1b. Tag names carrying ERE metacharacters match their heading literally
+#     (build metadata with '+'), and a metacharacter cannot widen the match
+
+fixture metachar-tags
+cat >"$REPO/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## [Unreleased]
+
+## [1.2.3+build.1] - 2026-12-21
+
+### Fixed
+
+- a build-metadata fix
+EOF
+g add CHANGELOG.md
+g commit -q -m "1.2.3+build.1 section"
+g tag v1.2.3+build.1
+out="$(run_guard "$REPO")"
+rc=$?
+assert_eq "metachar: exit 0 for a '+' tag with its heading" 0 "$rc"
+assert_contains "metachar: '+' tag accepted" "ok      v1.2.3+build.1" "$out"
+g tag 'v1.2.3|9.9.9'
+out="$(run_guard "$REPO")"
+rc=$?
+assert_eq "metachar: '|' tag without its own heading fails" 1 "$rc"
+assert_contains "metachar: '|' tag reported missing" "MISSING v1.2.3|9.9.9" "$out"
+
+# ==============================================================================
 # 2. A release cut while its changes still sit under [Unreleased]: the
 #    section appears only in the working tree, so the at-tag check fails
 

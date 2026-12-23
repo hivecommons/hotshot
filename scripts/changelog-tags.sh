@@ -44,7 +44,8 @@ fi
 status=0
 while IFS= read -r tag; do
     version="${tag#v}"
-    escaped="${version//./\\.}"
+    # Escape every ERE metacharacter, not just '.', so tags like v1.0.0+b1 or v1|2 match literally.
+    escaped="$(printf '%s' "$version" | sed 's/[][\\.^$*+?(){}|\/]/\\&/g')"
     heading_re="^## \\[$escaped\\] - [0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$"
 
     if grep -qE "$heading_re" "$CHANGELOG"; then

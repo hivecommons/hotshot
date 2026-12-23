@@ -6,13 +6,18 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Added
 
+- Release automation: the merge of a release-notes PR (entries moved from `[Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section) now tags `vX.Y.Z` at the commit that introduced the section, publishes the GitHub Release from the section text, builds and attaches the Windows MSI, and — once the `HOMEBREW_TAP_TOKEN` secret is configured — opens the Homebrew tap formula bump PR, so tagged releases no longer lag behind `main` until someone notices (#405).
+
+## [0.3.0] - 2026-12-23
+
+### Added
+
 - Guard: `scripts/changelog-tags.sh` (new, in the shell coverage gate, the Linux capture tests job and the release workflow) fails when a `v`-prefixed release tag has no matching `## [x.y.z] - <date>` section in `CHANGELOG.md` — at `HEAD` or at the tagged commit — so a release can no longer be cut while its changes still sit under `[Unreleased]` with every gate green, and the rollback runbook's per-tag record stays trustworthy (#432).
 - Linux / Windows: diagnostics and fatal `hotshot:` messages are now mirrored, best-effort, into a size-capped per-user log (`${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows; override the location with `HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`), because the documented primary launch mode is a global hotkey whose hidden window makes `stderr` unreachable — so a failed hotkey capture can be triaged after the fact instead of only from a terminal re-run. Every mirrored line keeps its existing redaction and a broken sink never fails the capture (#414).
 - Windows: releases now carry a per-user MSI (`hotshot-<version>-x64.msi`) built from `packaging/winget/` — it installs the capture scripts to `%LOCALAPPDATA%\Hotshot` and creates the Start Menu shortcut with the Ctrl+Alt+H hotkey, exactly like `windows/install.ps1`, no elevation needed — and a tag push builds and attaches it automatically. It is the installer artifact for the `HiveCommons.Hotshot` winget package, whose manifest is generated from the built MSI; CI builds, installs, major-upgrades and uninstalls the MSI so the packaging cannot rot (#422).
 - macOS: the `app.launched` diagnostic now ends with the build version, e.g. `Hotshot [INFO] app.launched: <redacted>, version 0.2.1`, so a binary built with `scripts/build.sh` or `scripts/bundle.sh`, with no Info.plist to read, can be verified from the log during a rollback; a plain `swift build` reports `version dev` (#413).
 - Build: `scripts/build.sh` is a release build with the `git describe` version stamped into the binary (the same string the app bundle's Info.plist records as `CFBundleVersion`), restoring the committed placeholder afterwards so the checkout stays clean; `scripts/bundle.sh` builds through it, and a plain `swift build -c release` still works but reports `version dev` (#413).
 - Runbook: `runbooks/release-rollback.md` Verify (macOS) now words the binary-install check — `cmp "$(command -v hotshot)" .build/release/hotshot` from the good checkout, mirroring the Linux step — and names the version in the launch diagnostic (#413).
-- Release automation: the merge of a release-notes PR (entries moved from `[Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section) now tags `vX.Y.Z` at the commit that introduced the section, publishes the GitHub Release from the section text, builds and attaches the Windows MSI, and — once the `HOMEBREW_TAP_TOKEN` secret is configured — opens the Homebrew tap formula bump PR, so tagged releases no longer lag behind `main` until someone notices (#405).
 
 ### Fixed
 

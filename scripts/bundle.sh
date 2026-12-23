@@ -9,6 +9,14 @@ CONTENTS="$APP_BUNDLE/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
 
+echo "Building release binary..."
+cd "$PROJECT_DIR"
+# scripts/build.sh stamps the git describe version into the binary (and
+# restores the placeholder afterwards), so the bundled app reports it on
+# launch. The version for the Info.plist below is computed after the build
+# so it is the one the binary actually carries.
+bash "$SCRIPT_DIR/build.sh"
+
 # Releases are v-prefixed semver tags; fall back to 0.0.0 outside a git checkout.
 VERSION="$(git -C "$PROJECT_DIR" describe --tags --always --dirty 2>/dev/null | sed 's/^v//')"
 [ -n "$VERSION" ] || VERSION="0.0.0"
@@ -17,10 +25,6 @@ case "$SHORT_VERSION" in
     [0-9]*.[0-9]*.[0-9]*) ;;
     *) SHORT_VERSION="0.0.0" ;;
 esac
-
-echo "Building release binary..."
-cd "$PROJECT_DIR"
-swift build -c release
 
 echo "Creating app bundle..."
 rm -rf "$APP_BUNDLE"

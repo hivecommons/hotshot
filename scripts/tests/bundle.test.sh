@@ -11,6 +11,8 @@
 set -u
 
 BUNDLER="$(cd "$(dirname "$0")/.." && pwd)/bundle.sh"
+BUILD_SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/build.sh"
+REAL_VERSION_FILE="$(cd "$(dirname "$0")/../.." && pwd)/Sources/HotshotCore/BuildVersion.swift"
 PASS=0
 FAIL=0
 
@@ -56,7 +58,9 @@ mkdir -p "$STUBS"
 REAL_CP="$(command -v cp)"
 REAL_RM="$(command -v rm)"
 
-# swift stub: `swift build -c release` produces .build/release/hotshot in cwd.
+# swift stub: `swift build -c release` produces .build/release/hotshot in cwd
+# and records the version literal scripts/build.sh stamped in (so the suite
+# can assert the binary and the Info.plist carry the same version).
 cat >"$STUBS/swift" <<EOF
 #!/usr/bin/env bash
 echo "swift \$*" >>"$LOG"
@@ -64,6 +68,7 @@ if [ "\${SWIFT_FAIL:-0}" = 1 ]; then
     echo "error: stubbed build failure" >&2
     exit 1
 fi
+echo "stamped \$(grep '^public let HOTSHOT_BUILD_VERSION = ' Sources/HotshotCore/BuildVersion.swift | cut -d'"' -f2)" >>"$LOG"
 mkdir -p .build/release
 printf 'BINARY' >.build/release/hotshot
 chmod +x .build/release/hotshot
@@ -121,8 +126,10 @@ echo 'enable -n kill' >"$BASHENV"
 [ -n "${HOTSHOT_COVERAGE_RC:-}" ] && cat "$HOTSHOT_COVERAGE_RC" >> "$BASHENV"
 
 make_project() { # $1 = dir; builds a minimal project skeleton around bundle.sh
-    mkdir -p "$1/scripts" "$1/resources"
+    mkdir -p "$1/scripts" "$1/resources" "$1/Sources/HotshotCore"
     "$REAL_CP" "$BUNDLER" "$1/scripts/bundle.sh"
+    "$REAL_CP" "$BUILD_SCRIPT" "$1/scripts/build.sh"
+    "$REAL_CP" "$REAL_VERSION_FILE" "$1/Sources/HotshotCore/BuildVersion.swift"
     printf 'ICONDATA' >"$1/resources/AppIcon.icns"
 }
 
@@ -215,6 +222,15 @@ git_in "$PROJ4" commit -q -m second
 run_bundle "$PROJ4" >/dev/null 2>&1
 assert_eq "version: commits after the tag keep the semver short version" "0.1.0" "$(plist_value "$PL" CFBundleShortVersionString)"
 assert_contains "version: commits after the tag extend CFBundleVersion" "0.1.0-1-g" "$(plist_value "$PL" CFBundleVersion)"
+
+# The binary and the Info.plist must carry the same version: bundle.sh
+# builds through scripts/build.sh, which stamps the same git describe string
+# into Sources/HotshotCore/BuildVersion.swift before compiling.
+stamped="$(grep '^stamped ' "$LOG" | tail -1 | cut -d' ' -f2-)"
+assert_eq "version: binary stamped with the same version as the plist" "$(plist_value "$PL" CFBundleVersion)" "$stamped"
+cmp -s "$PROJ4/Sources/HotshotCore/BuildVersion.swift" "$REAL_VERSION_FILE"
+check "version: BuildVersion.swift restored to the committed placeholder" $?
+if [ -e "$PROJ4/Sources/HotshotCore/BuildVersion.swift.bak" ]; then check "version: stamp backup removed after bundling" 1; else check "version: stamp backup removed after bundling" 0; fi
 
 # ==============================================================================
 # failed build aborts before bundling (set -e)

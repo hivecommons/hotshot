@@ -79,9 +79,11 @@ Releases are tagged with `v`-prefixed semantic versions; see the [latest release
 git clone https://github.com/hivecommons/hotshot.git
 cd hotshot
 git checkout v0.2.2
-swift build -c release
+bash scripts/build.sh
 sudo cp .build/release/hotshot /usr/local/bin/
 ```
+
+`scripts/build.sh` is a release build with the `git describe` version stamped into the binary, so the launch diagnostic names the build (`version dev` means a plain `swift build -c release`, which stamps nothing). Tags older than the first release that carries `scripts/build.sh` (v0.2.2 and earlier) do not have the script: on those, build with `swift build -c release` instead.
 
 ### Run it
 
@@ -104,7 +106,7 @@ scripts/bundle.sh            # builds a release binary and creates ./Hotshot.app
 scripts/bundle.sh --install  # also stops any running hotshot, copies the app to /Applications and launches it
 ```
 
-The script runs `swift build -c release`, so the same requirements as above apply.
+The script runs a release build via `scripts/build.sh`, so the same requirements as above apply.
 
 To go back to an earlier build after a bad update, see [runbooks/release-rollback.md](runbooks/release-rollback.md).
 

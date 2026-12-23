@@ -14,3 +14,8 @@ Hotshot.app/
 *.pem
 *.key
 node_modules/
+
+# Transient version-stamp files from scripts/build.sh (removed on exit; a
+# killed run recovers them on the next build)
+Sources/HotshotCore/BuildVersion.swift.bak
+Sources/HotshotCore/BuildVersion.swift.stamped

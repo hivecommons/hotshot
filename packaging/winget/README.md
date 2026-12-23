@@ -54,7 +54,8 @@ default credential — does **not** fire the tag-push trigger. The Release
 workflow ([`release.yml`](../../.github/workflows/release.yml)) therefore
 calls this one via `workflow_call` with the tag `cut` just released. To
 rebuild the MSI for an existing release, dispatch it by hand with the tag
-(Actions → Release Windows MSI → Run workflow); a tag pushed by a person (or
+(Actions → the "Release" workflow whose file is
+`release-windows.yml` → Run workflow); a tag pushed by a person (or
 any PAT) fires it directly.
 
 ## Submitting to winget-pkgs

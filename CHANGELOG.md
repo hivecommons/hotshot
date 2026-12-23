@@ -4,6 +4,8 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - Guard: `scripts/changelog-tags.sh` (new, in the shell coverage gate, the Linux capture tests job and the release workflow) fails when a `v`-prefixed release tag has no matching `## [x.y.z] - <date>` section in `CHANGELOG.md` — at `HEAD` or at the tagged commit — so a release can no longer be cut while its changes still sit under `[Unreleased]` with every gate green, and the rollback runbook's per-tag record stays trustworthy (#432).

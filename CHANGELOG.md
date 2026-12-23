@@ -12,6 +12,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 - macOS: the `app.launched` diagnostic now ends with the build version, e.g. `Hotshot [INFO] app.launched: <redacted>, version 0.2.1`, so a binary built with `scripts/build.sh` or `scripts/bundle.sh`, with no Info.plist to read, can be verified from the log during a rollback; a plain `swift build` reports `version dev` (#413).
 - Build: `scripts/build.sh` is a release build with the `git describe` version stamped into the binary (the same string the app bundle's Info.plist records as `CFBundleVersion`), restoring the committed placeholder afterwards so the checkout stays clean; `scripts/bundle.sh` builds through it, and a plain `swift build -c release` still works but reports `version dev` (#413).
 - Runbook: `runbooks/release-rollback.md` Verify (macOS) now words the binary-install check — `cmp "$(command -v hotshot)" .build/release/hotshot` from the good checkout, mirroring the Linux step — and names the version in the launch diagnostic (#413).
+- Release automation: the merge of a release-notes PR (entries moved from `[Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section) now tags `vX.Y.Z` at the commit that introduced the section, publishes the GitHub Release from the section text, builds and attaches the Windows MSI, and opens the Homebrew tap formula bump PR, so tagged releases no longer lag behind `main` until someone notices (#405).
 
 ### Fixed
 

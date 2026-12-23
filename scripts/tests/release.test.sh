@@ -1,0 +1,494 @@
+#!/usr/bin/env bash
+# Test suite for scripts/release.sh.
+#
+# Hermetic: no network, no GitHub and no real tap are touched. The hotshot
+# checkout is a temp git repository whose origin is a local bare repository,
+# so the pushed release tag lands somewhere assertable; the tap is a local
+# git repository standing in for hivecommons/homebrew-hive. gh, curl and
+# shasum are stubbed on PATH: gh records its arguments and the notes/PR-body
+# files it was handed into a log, and simulates "release exists" and "PR
+# already open" states through files the tests touch.
+#
+# Usage: bash scripts/tests/release.test.sh
+set -u
+
+RELEASER="$(cd "$(dirname "$0")/.." && pwd)/release.sh"
+PASS=0
+FAIL=0
+
+check() { # $1 = description, $2 = condition result ($?)
+    if [ "$2" -eq 0 ]; then
+        PASS=$((PASS + 1))
+        echo "ok - $1"
+    else
+        FAIL=$((FAIL + 1))
+        echo "FAIL - $1"
+    fi
+}
+
+assert_eq() { # $1 = description, $2 = expected, $3 = actual
+    if [ "$2" = "$3" ]; then
+        PASS=$((PASS + 1))
+        echo "ok - $1"
+    else
+        FAIL=$((FAIL + 1))
+        echo "FAIL - $1"
+        echo "    expected: $(printf '%q' "$2")"
+        echo "    actual:   $(printf '%q' "$3")"
+    fi
+}
+
+assert_contains() { # $1 = description, $2 = needle, $3 = haystack
+    case "$3" in
+        *"$2"*) check "$1" 0 ;;
+        *)
+            check "$1" 1
+            echo "    expected to contain: $(printf '%q' "$2")"
+            ;;
+    esac
+}
+
+assert_not_contains() { # $1 = description, $2 = needle, $3 = haystack
+    case "$3" in
+        *"$2"*)
+            check "$1" 1
+            echo "    expected not to contain: $(printf '%q' "$2")"
+            ;;
+        *) check "$1" 0 ;;
+    esac
+}
+
+TMP="$(mktemp -d /tmp/hotshot-release-test.XXXXXX)"
+trap 'rm -rf "$TMP"' EXIT
+
+STUBS="$TMP/stubs"
+LOG="$TMP/calls.log"
+STATE="$TMP/state"
+mkdir -p "$STUBS" "$STATE"
+: >"$LOG"
+echo 0 >"$STATE/pr-count"
+
+# gh stub: records arguments plus the contents of any --notes-file /
+# --body-file it was handed. "release view" succeeds only once
+# "release create" (or a test) has touched $STATE/release-exists; "pr list"
+# prints the count in $STATE/pr-count.
+cat >"$STUBS/gh" <<EOF
+#!/usr/bin/env bash
+echo "gh \$*" >>"$LOG"
+notes=""
+prev=""
+for a in "\$@"; do
+    if [ "\$prev" = "--notes-file" ] || [ "\$prev" = "--body-file" ]; then notes="\$a"; fi
+    prev="\$a"
+done
+if [ -n "\$notes" ]; then
+    { echo "--- file \$notes ---"; cat "\$notes"; echo "--- end file ---"; } >>"$LOG"
+fi
+case "\$1 \$2" in
+    "release view")
+        if [ -e "$STATE/release-exists" ]; then
+            echo "existing release"
+            exit 0
+        fi
+        echo "release not found" >&2
+        exit 1
+        ;;
+    "release create")
+        touch "$STATE/release-exists"
+        echo "created"
+        exit 0
+        ;;
+    "pr list")
+        cat "$STATE/pr-count"
+        exit 0
+        ;;
+    "pr create")
+        echo "created-pr"
+        exit 0
+        ;;
+esac
+exit 0
+EOF
+
+# curl stub: emits the tarball bytes, or fails when CURL_FAIL=1.
+cat >"$STUBS/curl" <<EOF
+#!/usr/bin/env bash
+echo "curl \$*" >>"$LOG"
+if [ "\${CURL_FAIL:-0}" = 1 ]; then
+    echo "curl: stubbed fetch failure" >&2
+    exit 1
+fi
+printf 'TARBALL-BYTES'
+EOF
+
+# shasum stub: fixed digest for the stubbed tarball.
+cat >"$STUBS/shasum" <<EOF
+#!/usr/bin/env bash
+echo "shasum \$*" >>"$LOG"
+echo "cafebabe000000000000000000000000000000000000000000000000000000beef  -"
+EOF
+chmod +x "$STUBS"/*
+
+BASHENV="$TMP/bashenv"
+: >"$BASHENV"
+[ -n "${HOTSHOT_COVERAGE_RC:-}" ] && cat "$HOTSHOT_COVERAGE_RC" >>"$BASHENV"
+
+git_in() { # $1 = dir; remaining args run as git there with a fixed identity
+    local dir="$1"
+    shift
+    git -C "$dir" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c tag.gpgsign=false "$@"
+}
+
+run_release() { # $1 = project dir; remaining args passed to release.sh
+    local proj="$1"
+    shift
+    (cd "$proj" && env -i HOME="$TMP" PATH="$STUBS:/usr/bin:/bin" \
+        BASH_ENV="$BASHENV" \
+        HOTSHOT_TAP_TOKEN="${HOTSHOT_TAP_TOKEN:-}" \
+        HOTSHOT_TAP_REMOTE="${HOTSHOT_TAP_REMOTE:-}" \
+        GITHUB_OUTPUT="${TEST_GITHUB_OUTPUT:-}" \
+        CURL_FAIL="${CURL_FAIL:-0}" \
+        bash scripts/release.sh "$@")
+}
+
+# The suite itself may run under GitHub Actions: release.sh only ever sees
+# this file as GITHUB_OUTPUT, never the job's real one.
+TEST_GITHUB_OUTPUT="$TMP/github-output"
+: >"$TEST_GITHUB_OUTPUT"
+
+# ==============================================================================
+# cut: tags the release-notes commit, pushes, and creates the release
+# ==============================================================================
+PROJ="$TMP/proj"
+ORIGIN="$TMP/origin.git"
+git init --bare -q "$ORIGIN"
+mkdir -p "$PROJ/scripts"
+cp "$RELEASER" "$PROJ/scripts/release.sh"
+git_in "$PROJ" init -q
+git_in "$PROJ" remote add origin "$ORIGIN"
+
+cat >"$PROJ/CHANGELOG.md" <<'EOF'
+# Changelog
+
+preamble
+
+## [Unreleased]
+
+### Fixed
+
+- unreleased entry
+
+## [0.2.1] - 2026-12-01
+
+### Fixed
+
+- older fix
+
+[Unreleased]: https://github.com/hivecommons/hotshot/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/hivecommons/hotshot/compare/v0.2.0...v0.2.1
+EOF
+git_in "$PROJ" add -A
+git_in "$PROJ" commit -q -m "history before the release notes"
+
+cat >"$PROJ/CHANGELOG.md" <<'EOF'
+# Changelog
+
+preamble
+
+## [Unreleased]
+
+### Fixed
+
+- unreleased entry
+
+## [0.2.2] - 2026-12-22
+
+### Fixed
+
+- released fix one
+
+## [0.2.1] - 2026-12-01
+
+### Fixed
+
+- older fix
+
+[Unreleased]: https://github.com/hivecommons/hotshot/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/hivecommons/hotshot/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/hivecommons/hotshot/compare/v0.2.0...v0.2.1
+EOF
+git_in "$PROJ" add -A
+git_in "$PROJ" commit -q -m "docs: prepare v0.2.2 release notes (#420)"
+NOTES_SHA="$(git_in "$PROJ" rev-parse HEAD)"
+
+# A fix merged after the release notes; it must stay out of the release.
+printf '%s\n' '- unreleased entry two' >>"$PROJ/CHANGELOG.md"
+git_in "$PROJ" add -A
+git_in "$PROJ" commit -q -m "fix: merged after the release notes"
+
+: >"$LOG"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut: exit 0" "0" "$rc"
+assert_contains "cut: reports the release" "released v0.2.2" "$out"
+assert_eq "cut: tag is annotated" "tag" "$(git_in "$PROJ" cat-file -t v0.2.2)"
+assert_eq "cut: tag points at the release-notes commit" "$NOTES_SHA" "$(git_in "$PROJ" rev-parse 'v0.2.2^{commit}')"
+assert_eq "cut: tag pushed to origin" "$NOTES_SHA" "$(git --git-dir="$ORIGIN" rev-parse 'refs/tags/v0.2.2^{commit}')"
+log="$(cat "$LOG")"
+assert_contains "cut: gh asked to create the release" "release create v0.2.2" "$log"
+assert_contains "cut: release notes are the section body" "- released fix one" "$log"
+assert_not_contains "cut: notes exclude [Unreleased] entries" "unreleased entry" "$log"
+assert_not_contains "cut: notes exclude older sections" "older fix" "$log"
+assert_eq "cut: outputs the tag for the Windows MSI job" "tag=v0.2.2" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# ==============================================================================
+# cut: re-run is a no-op once the tag exists
+# ==============================================================================
+: >"$LOG"
+: >"$TEST_GITHUB_OUTPUT"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (re-run): exit 0" "0" "$rc"
+assert_contains "cut (re-run): reports the existing tag" "already tagged and released" "$out"
+if grep -q "release create" "$LOG"; then check "cut (re-run): no second release created" 1; else check "cut (re-run): no second release created" 0; fi
+assert_eq "cut (re-run): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# ==============================================================================
+# cut: a pushed tag whose release is missing gets its release published
+# ==============================================================================
+rm "$STATE/release-exists"
+: >"$LOG"
+: >"$TEST_GITHUB_OUTPUT"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (tag, no release): exit 0" "0" "$rc"
+assert_contains "cut (tag, no release): reports the repair" "has no GitHub Release" "$out"
+log="$(cat "$LOG")"
+assert_contains "cut (tag, no release): release created" "release create v0.2.2" "$log"
+assert_contains "cut (tag, no release): notes are the section body" "- released fix one" "$log"
+assert_eq "cut (tag, no release): tag unchanged" "$NOTES_SHA" "$(git_in "$PROJ" rev-parse 'v0.2.2^{commit}')"
+assert_eq "cut (tag, no release): outputs the tag" "tag=v0.2.2" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# ==============================================================================
+# cut: a missing tag with an existing release keeps the published notes
+# ==============================================================================
+git_in "$PROJ" tag -d v0.2.2 >/dev/null
+git --git-dir="$ORIGIN" tag -d v0.2.2 >/dev/null
+: >"$LOG"
+: >"$TEST_GITHUB_OUTPUT"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (release exists): exit 0" "0" "$rc"
+assert_contains "cut (release exists): keeps the published notes" "keeping its notes" "$out"
+assert_eq "cut (release exists): tag recreated at the same commit" "$NOTES_SHA" "$(git_in "$PROJ" rev-parse 'v0.2.2^{commit}')"
+if grep -q "release create" "$LOG"; then check "cut (release exists): release not recreated" 1; else check "cut (release exists): release not recreated" 0; fi
+assert_eq "cut (release exists): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# ==============================================================================
+# cut: a section with no introducing commit fails instead of tagging HEAD
+# ==============================================================================
+# Insert an 0.2.3 section in the newest position (above 0.2.2, where a real
+# release-notes PR puts it) but leave it uncommitted.
+awk '
+    /^## \[0\.2\.2\] - / && !done {
+        print "## [0.2.3] - 2026-12-23"
+        print ""
+        print "### Fixed"
+        print ""
+        print "- not yet committed"
+        print ""
+        done = 1
+    }
+    { print }
+' "$PROJ/CHANGELOG.md" >"$TMP/changelog-0.2.3.md"
+mv "$TMP/changelog-0.2.3.md" "$PROJ/CHANGELOG.md"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "cut (uncommitted section): non-zero exit" 0; else check "cut (uncommitted section): non-zero exit" 1; fi
+assert_contains "cut (uncommitted section): names the missing commit" "no commit in history introduced" "$out"
+if git_in "$PROJ" rev-parse -q --verify refs/tags/v0.2.3 >/dev/null; then check "cut (uncommitted section): no tag created" 1; else check "cut (uncommitted section): no tag created" 0; fi
+# Discard the uncommitted section so the later tap tests see 0.2.2 again.
+git_in "$PROJ" checkout -q -- CHANGELOG.md
+
+# ==============================================================================
+# cut: no released section and malformed headings
+# ==============================================================================
+PROJ2="$TMP/proj-empty"
+mkdir -p "$PROJ2/scripts"
+cp "$RELEASER" "$PROJ2/scripts/release.sh"
+cat >"$PROJ2/CHANGELOG.md" <<'EOF'
+# Changelog
+
+preamble
+
+## [Unreleased]
+
+### Fixed
+
+- unreleased entry
+EOF
+git_in "$PROJ2" init -q
+git_in "$PROJ2" add -A
+git_in "$PROJ2" commit -q -m "between releases"
+out="$(run_release "$PROJ2" cut 2>&1)"
+rc=$?
+assert_eq "cut (no section): exit 0" "0" "$rc"
+assert_contains "cut (no section): reports nothing to do" "no released section" "$out"
+if git_in "$PROJ2" tag -l | grep -q .; then check "cut (no section): no tag created" 1; else check "cut (no section): no tag created" 0; fi
+
+PROJ3="$TMP/proj-malformed"
+mkdir -p "$PROJ3/scripts"
+cp "$RELEASER" "$PROJ3/scripts/release.sh"
+cat >"$PROJ3/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## [Unreleased]
+
+## [0.3.0]
+
+### Fixed
+
+- heading without a date
+
+## [0.2.1] - 2026-12-01
+
+### Fixed
+
+- older fix
+EOF
+git_in "$PROJ3" init -q
+git_in "$PROJ3" add -A
+git_in "$PROJ3" commit -q -m "malformed heading"
+out="$(run_release "$PROJ3" cut 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "cut (malformed): non-zero exit" 0; else check "cut (malformed): non-zero exit" 1; fi
+assert_contains "cut (malformed): names the bad heading" "malformed version heading" "$out"
+assert_contains "cut (malformed): quotes the bad line" "## [0.3.0]" "$out"
+
+# ==============================================================================
+# usage
+# ==============================================================================
+out="$(run_release "$PROJ2" 2>&1)"
+rc=$?
+assert_eq "usage: exit 2" "2" "$rc"
+
+# ==============================================================================
+# tap: without a token the bump is skipped
+# ==============================================================================
+: >"$LOG"
+out="$(HOTSHOT_TAP_TOKEN='' HOTSHOT_TAP_REMOTE="$TMP/nowhere" run_release "$PROJ" tap 2>&1)"
+rc=$?
+assert_eq "tap (no token): exit 0" "0" "$rc"
+assert_contains "tap (no token): reports the skip" "skipping the Homebrew tap bump" "$out"
+if grep -q "pr " "$LOG"; then check "tap (no token): no gh calls" 1; else check "tap (no token): no gh calls" 0; fi
+
+# ==============================================================================
+# tap: opens the formula bump PR on the tap
+# ==============================================================================
+make_tap() { # $1 = dir; $2 = url the formula pins; $3 = sha256 it pins
+    mkdir -p "$1/Formula"
+    cat >"$1/Formula/hotshot.rb" <<EOF
+# typed: false
+class Hotshot < Formula
+  desc "stub formula"
+  url "$2"
+  sha256 "$3"
+end
+EOF
+    git_in "$1" init -q
+    git_in "$1" add -A
+    git_in "$1" commit -q -m "tap"
+}
+
+TAP="$TMP/tap"
+OLD_SHA="d36d56b60768ab950fb1210bb88830b4cb4d47a61805a04b5e4c577e090f2242"
+make_tap "$TAP" "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.2.1.tar.gz" "$OLD_SHA"
+
+: >"$LOG"
+out="$(HOTSHOT_TAP_TOKEN=fake-token HOTSHOT_TAP_REMOTE="$TAP" run_release "$PROJ" tap 2>&1)"
+rc=$?
+assert_eq "tap: exit 0" "0" "$rc"
+assert_contains "tap: reports the opened PR" "opened the v0.2.2 tap bump PR" "$out"
+log="$(cat "$LOG")"
+assert_contains "tap: computes the tarball sha" "shasum -a 256" "$log"
+assert_contains "tap: checks for an open PR first" "pr list --repo hivecommons/homebrew-hive" "$log"
+assert_contains "tap: opens the PR against the tap" "pr create --repo hivecommons/homebrew-hive" "$log"
+assert_contains "tap: PR title names the version" "hotshot 0.2.2" "$log"
+assert_contains "tap: PR body pins the new tarball" "archive/refs/tags/v0.2.2.tar.gz" "$log"
+assert_contains "tap: PR body pins the new sha" "cafebabe000000000000000000000000000000000000000000000000000000beef" "$log"
+if git_in "$TAP" rev-parse -q --verify refs/heads/hotshot-v0.2.2 >/dev/null; then check "tap: bump branch pushed to the tap" 0; else check "tap: bump branch pushed to the tap" 1; fi
+bumped="$(git_in "$TAP" show refs/heads/hotshot-v0.2.2:Formula/hotshot.rb)"
+assert_contains "tap: formula url bumped on the branch" "refs/tags/v0.2.2.tar.gz" "$bumped"
+assert_contains "tap: formula sha bumped on the branch" "cafebabe000000000000000000000000000000000000000000000000000000beef" "$bumped"
+assert_not_contains "tap: old sha replaced on the branch" "$OLD_SHA" "$bumped"
+assert_not_contains "tap: tap checked-out branch untouched" "v0.2.2" "$(git_in "$TAP" show HEAD:Formula/hotshot.rb)"
+
+# ==============================================================================
+# tap: an already-open PR is not duplicated
+# ==============================================================================
+TAP2="$TMP/tap2"
+make_tap "$TAP2" "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.2.1.tar.gz" "$OLD_SHA"
+echo 1 >"$STATE/pr-count"
+: >"$LOG"
+out="$(HOTSHOT_TAP_TOKEN=fake-token HOTSHOT_TAP_REMOTE="$TAP2" run_release "$PROJ" tap 2>&1)"
+rc=$?
+assert_eq "tap (PR open): exit 0" "0" "$rc"
+assert_contains "tap (PR open): reports the existing PR" "already open" "$out"
+if grep -q "pr create" "$LOG"; then check "tap (PR open): no duplicate PR created" 1; else check "tap (PR open): no duplicate PR created" 0; fi
+
+# ==============================================================================
+# tap: an already-pinned formula is a no-op
+# ==============================================================================
+TAP3="$TMP/tap3"
+make_tap "$TAP3" "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.2.2.tar.gz" "cafebabe000000000000000000000000000000000000000000000000000000beef"
+: >"$LOG"
+out="$(HOTSHOT_TAP_TOKEN=fake-token HOTSHOT_TAP_REMOTE="$TAP3" run_release "$PROJ" tap 2>&1)"
+rc=$?
+assert_eq "tap (pinned): exit 0" "0" "$rc"
+assert_contains "tap (pinned): reports the pinned formula" "already pins" "$out"
+if git_in "$TAP3" rev-parse -q --verify refs/heads/hotshot-v0.2.2 >/dev/null; then check "tap (pinned): no branch created" 1; else check "tap (pinned): no branch created" 0; fi
+
+# ==============================================================================
+# tap: no released section is a no-op even with a token
+# ==============================================================================
+: >"$LOG"
+out="$(HOTSHOT_TAP_TOKEN=fake-token HOTSHOT_TAP_REMOTE="$TAP3" run_release "$PROJ2" tap 2>&1)"
+rc=$?
+assert_eq "tap (no section): exit 0" "0" "$rc"
+assert_contains "tap (no section): reports nothing to do" "no released section" "$out"
+if grep -q "pr " "$LOG"; then check "tap (no section): no gh calls" 1; else check "tap (no section): no gh calls" 0; fi
+
+# ==============================================================================
+# tap: a failed tarball fetch and unmatched formula lines fail loudly
+# ==============================================================================
+out="$(CURL_FAIL=1 HOTSHOT_TAP_TOKEN=fake-token HOTSHOT_TAP_REMOTE="$TAP2" run_release "$PROJ" tap 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "tap (fetch fails): non-zero exit" 0; else check "tap (fetch fails): non-zero exit" 1; fi
+assert_contains "tap (fetch fails): names the tarball" "could not fetch" "$out"
+
+TAP4="$TMP/tap4"
+mkdir -p "$TAP4/Formula"
+printf '# typed: false\nclass Hotshot < Formula\n  desc "no url line"\nend\n' >"$TAP4/Formula/hotshot.rb"
+git_in "$TAP4" init -q
+git_in "$TAP4" add -A
+git_in "$TAP4" commit -q -m "tap"
+out="$(HOTSHOT_TAP_TOKEN=fake-token HOTSHOT_TAP_REMOTE="$TAP4" run_release "$PROJ" tap 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "tap (no url line): non-zero exit" 0; else check "tap (no url line): non-zero exit" 1; fi
+assert_contains "tap (no url line): names the unmatched url" "no url line updated" "$out"
+
+TAP5="$TMP/tap5"
+mkdir -p "$TAP5/Formula"
+printf '# typed: false\nclass Hotshot < Formula\n  url "https://example.com/v0.2.1.tar.gz"\nend\n' >"$TAP5/Formula/hotshot.rb"
+git_in "$TAP5" init -q
+git_in "$TAP5" add -A
+git_in "$TAP5" commit -q -m "tap"
+out="$(HOTSHOT_TAP_TOKEN=fake-token HOTSHOT_TAP_REMOTE="$TAP5" run_release "$PROJ" tap 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "tap (no sha line): non-zero exit" 0; else check "tap (no sha line): non-zero exit" 1; fi
+assert_contains "tap (no sha line): names the unmatched sha" "no sha256 line updated" "$out"
+
+# ==============================================================================
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

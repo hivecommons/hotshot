@@ -121,9 +121,12 @@ fi
 printf 'TARBALL-BYTES'
 EOF
 
-# shasum stub: fixed digest for the stubbed tarball.
+# shasum stub: fixed digest for the stubbed tarball. It drains stdin first, as
+# the real shasum does, so the curl writing into the pipe cannot die of SIGPIPE
+# under pipefail when the stub is scheduled first.
 cat >"$STUBS/shasum" <<EOF
 #!/usr/bin/env bash
+cat >/dev/null
 echo "shasum \$*" >>"$LOG"
 echo "cafebabe000000000000000000000000000000000000000000000000000000beef  -"
 EOF

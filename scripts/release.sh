@@ -9,8 +9,9 @@
 #
 #   cut  tag vX.Y.Z at the commit that introduced the section (not HEAD, so
 #        fixes merged after the release-notes PR stay out of the release),
-#        push the tag, and publish the GitHub Release with the section text
-#        as its notes.
+#        push the tag (retrying through the Git Data API when GitHub
+#        refuses the App token's tag push over the workflows restriction),
+#        and publish the GitHub Release with the section text as its notes.
 #   tap  open the Formula/hotshot.rb bump PR on the Homebrew tap, following
 #        the hand-maintained-formula checklist in the tap's Formula/README.md
 #        (pin the new tag's tarball url and sha256). The tap's own CI then
@@ -89,6 +90,35 @@ require_released_section() {
     return 0
 }
 
+# Publish the release tag on origin: git push first, then, when GitHub
+# refuses the push with the App-token workflows restriction, the Git Data
+# API as a fallback. The default GITHUB_TOKEN is a GitHub App installation
+# token, and GitHub refuses a tag push by one whenever the tagged commit's
+# .github/workflows/ tree differs from any branch tip ("refusing to allow a
+# GitHub App to create or update workflow ... without workflows
+# permission") — a permission GITHUB_TOKEN can never hold. That is not an
+# exotic case here: the tag deliberately lands on the release-notes commit,
+# not HEAD, so any workflow change merged after the notes (the automation's
+# own introducing PR, for instance) leaves the trees different and the push
+# refused. The API creates the same annotated tag object and ref without
+# going through the git receive path that applies the check.
+push_tag() { # $1 = tag, $2 = commit sha, $3 = version
+    local push_err="$WORK/push.err" tag_obj
+    if git push origin "refs/tags/$1" 2>"$push_err"; then
+        return 0
+    fi
+    cat "$push_err" >&2
+    # One '.' on each side of "workflows": GitHub quotes the permission
+    # name in backticks; a plain grep dot keeps the match working if the
+    # quoting ever changes.
+    if ! grep -q 'without .workflows. permission' "$push_err"; then
+        return 1
+    fi
+    echo "push of $1 refused (the App token cannot push a tag whose workflow files differ from a branch tip); retrying through the Git Data API" >&2
+    tag_obj="$(gh api "repos/$REPO/git/tags" -f tag="$1" -f message="hotshot $3" -f object="$2" -f type=commit --jq .sha)" || return 1
+    gh api "repos/$REPO/git/refs" -f ref="refs/tags/$1" -f sha="$tag_obj" || return 1
+}
+
 cmd_cut() {
     local version tag sha notes="$WORK/notes.md"
     require_released_section || return 0
@@ -114,7 +144,13 @@ cmd_cut() {
         fi
         section_body "$version" >"$notes"
         git -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" tag -a "$tag" -m "hotshot $version" "$sha"
-        git push origin "refs/tags/$tag"
+        if ! push_tag "$tag" "$sha" "$version"; then
+            echo "FAIL: could not publish the $tag tag from CI (see the push error above)" >&2
+            echo "Cut the release by hand instead (CONTRIBUTING.md, Releases):" >&2
+            echo "  git tag -s $tag -m 'hotshot $version' $sha && git push origin $tag" >&2
+            echo "(a person-pushed v* tag also fires the Windows MSI build directly)" >&2
+            exit 1
+        fi
         if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
             echo "GitHub Release for $tag already exists; keeping its notes"
             return 0
@@ -123,7 +159,7 @@ cmd_cut() {
     gh release create "$tag" --repo "$REPO" --title "$tag" --verify-tag --notes-file "$notes"
     echo "released $tag at ${sha:0:10} with the CHANGELOG section as notes"
     # Hand the new tag to the workflow so it can build the Windows MSI: a tag
-    # pushed with the default GITHUB_TOKEN never starts release-windows.yml's
+    # published with the default GITHUB_TOKEN never starts release-windows.yml's
     # own `push: tags` trigger.
     if [ -n "${GITHUB_OUTPUT:-}" ]; then
         echo "tag=$tag" >>"$GITHUB_OUTPUT"

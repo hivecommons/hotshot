@@ -48,9 +48,10 @@ artifact (`winget-manifest`). It fires on a `v*` tag push, and also accepts
 
 The extra triggers matter for automated tags: GitHub never starts a workflow
 run from an event the repository's default `GITHUB_TOKEN` created, so a tag
-pushed by a workflow using that token — as the release automation's
-`scripts/release.sh cut` does, via a plain `git push` with the checkout's
-default credential — does **not** fire the tag-push trigger. The Release
+published by a workflow using that token — as the release automation's
+`scripts/release.sh cut` does, by git push with a Git Data API fallback for
+the App-token workflows restriction — does **not** fire the tag-push
+trigger. The Release
 workflow ([`release.yml`](../../.github/workflows/release.yml)) therefore
 calls this one via `workflow_call` with the tag `cut` just released. To
 rebuild the MSI for an existing release, dispatch it by hand with the tag

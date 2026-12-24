@@ -8,6 +8,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 - Release automation: the merge of a release-notes PR (entries moved from `[Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section) now tags `vX.Y.Z` at the commit that introduced the section, publishes the GitHub Release from the section text, builds and attaches the Windows MSI, and — once the `HOMEBREW_TAP_TOKEN` secret is configured — opens the Homebrew tap formula bump PR, so tagged releases no longer lag behind `main` until someone notices (#405).
 
+### Fixed
+
+- Release automation: `scripts/release.sh cut` now retries a refused release-tag push through the Git Data API, and fails with the by-hand recovery (`git tag -s … && git push origin <tag>`) when both are refused. GitHub rejects a tag push by the default `GITHUB_TOKEN` whenever the tagged commit's `.github/workflows/` tree differs from any branch tip — a workflows permission that token can never hold — and the tag deliberately lands on the release-notes commit, so any workflow change merged after the notes leaves the trees different; the automation's own first run hit exactly that and cut no release (#405).
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

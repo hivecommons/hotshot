@@ -4,6 +4,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- Release automation: the merge of a release-notes PR (entries moved from `[Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section) now tags `vX.Y.Z` at the commit that introduced the section, publishes the GitHub Release from the section text, builds and attaches the Windows MSI, and — once the `HOMEBREW_TAP_TOKEN` secret is configured — opens the Homebrew tap formula bump PR, so tagged releases no longer lag behind `main` until someone notices (#405).
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

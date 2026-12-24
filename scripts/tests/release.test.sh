@@ -326,10 +326,14 @@ assert_eq "cut (release exists): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")
 # ==============================================================================
 # cut: a workflows-permission refusal of the tag push falls back to the API
 # ==============================================================================
-# The local tag is gone (deleted above) and the release with it, so cut takes
-# the new-tag path; the pre-receive hook refuses the push with GitHub's
-# App-token workflows message, and cut must publish the tag through the Git
-# Data API instead and still release.
+# The previous cut recreated the tag locally and pushed it to origin, so
+# delete it from both: cut must take the new-tag path and actually push (a
+# tag already on origin at the same commit makes git push a no-op that never
+# reaches the pre-receive hook). The hook then refuses the push with
+# GitHub's App-token workflows message, and cut must publish the tag through
+# the Git Data API instead and still release.
+git_in "$PROJ" tag -d v0.2.2 >/dev/null
+git --git-dir="$ORIGIN" tag -d v0.2.2 >/dev/null
 rm -f "$STATE/release-exists"
 touch "$STATE/refuse-tag-push"
 : >"$LOG"
@@ -352,6 +356,9 @@ assert_eq "cut (api fallback): outputs the tag for the Windows MSI job" "tag=v0.
 # ==============================================================================
 # cut: when the API refuses the ref too, cut fails with the manual recovery
 # ==============================================================================
+# The refused push left origin without the tag (the API fallback above was
+# the gh stub, not a real push), and the preceding cut recreated it locally,
+# so deleting the local tag alone puts cut back on the push path.
 git_in "$PROJ" tag -d v0.2.2 >/dev/null
 rm -f "$STATE/release-exists"
 touch "$STATE/api-ref-fails"
@@ -368,6 +375,8 @@ assert_eq "cut (api refused): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
 # ==============================================================================
 # cut: an unrelated push failure fails loudly without trying the API
 # ==============================================================================
+# Origin still has no tag (the api-refused cut never pushed one), so the
+# local deletion alone again makes cut push through the hook.
 git_in "$PROJ" tag -d v0.2.2 >/dev/null
 rm -f "$STATE/release-exists" "$STATE/api-ref-fails" "$STATE/refuse-tag-push"
 touch "$STATE/refuse-tag-push-generic"

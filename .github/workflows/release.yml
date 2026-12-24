@@ -8,8 +8,9 @@ name: Release
 # idempotent, so the workflow also no-ops after any other CHANGELOG.md
 # merge; workflow_dispatch re-runs it on demand. When `cut` publishes a
 # release it outputs the tag, and the windows-msi job calls
-# release-windows.yml for it: a tag pushed with the default GITHUB_TOKEN
-# never starts that workflow's own `push: tags` trigger. The tap bump runs in
+# release-windows.yml for it: a tag published with the default GITHUB_TOKEN
+# (git push or Git Data API) never starts that workflow's own `push: tags`
+# trigger. The tap bump runs in
 # its own job beside windows-msi, not inside the release job: a rerun of
 # `cut` after a release is published writes no tag output, so a transient
 # tap failure inside the release job would have skipped the MSI for good.

@@ -98,6 +98,22 @@ case "\$1 \$2" in
         echo "created"
         exit 0
         ;;
+    "api repos/hivecommons/hotshot/git/tags")
+        if [ -e "$STATE/api-ref-fails" ]; then
+            echo "gh: stubbed api failure" >&2
+            exit 1
+        fi
+        echo "0000000000000000000000000000000000000001"
+        exit 0
+        ;;
+    "api repos/hivecommons/hotshot/git/refs")
+        if [ -e "$STATE/api-ref-fails" ]; then
+            echo "gh: stubbed api failure" >&2
+            exit 1
+        fi
+        echo "created-ref"
+        exit 0
+        ;;
     "pr list")
         cat "$STATE/pr-count"
         exit 0
@@ -165,6 +181,26 @@ TEST_GITHUB_OUTPUT="$TMP/github-output"
 PROJ="$TMP/proj"
 ORIGIN="$TMP/origin.git"
 git init --bare -q "$ORIGIN"
+# A pre-receive hook lets the tests refuse tag pushes with the same message
+# GitHub emits when an App token without the workflows permission pushes a
+# tag whose workflow files differ from a branch tip: cut must then fall
+# back to the Git Data API. $STATE expands at write time (the hook runs
+# without the suite's environment); refuse-tag-push-generic fails pushes
+# with an unrelated message, which must NOT trigger the fallback.
+mkdir -p "$ORIGIN/hooks"
+cat >"$ORIGIN/hooks/pre-receive" <<EOF
+#!/usr/bin/env bash
+if [ -e "$STATE/refuse-tag-push" ]; then
+    echo "refusing to allow a GitHub App to create or update workflow .github/workflows/ci.yml without 'workflows' permission" >&2
+    exit 1
+fi
+if [ -e "$STATE/refuse-tag-push-generic" ]; then
+    echo "remote error: connection reset by peer" >&2
+    exit 1
+fi
+exit 0
+EOF
+chmod +x "$ORIGIN/hooks/pre-receive"
 mkdir -p "$PROJ/scripts"
 cp "$RELEASER" "$PROJ/scripts/release.sh"
 git_in "$PROJ" init -q
@@ -286,6 +322,74 @@ assert_contains "cut (release exists): keeps the published notes" "keeping its n
 assert_eq "cut (release exists): tag recreated at the same commit" "$NOTES_SHA" "$(git_in "$PROJ" rev-parse 'v0.2.2^{commit}')"
 if grep -q "release create" "$LOG"; then check "cut (release exists): release not recreated" 1; else check "cut (release exists): release not recreated" 0; fi
 assert_eq "cut (release exists): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# ==============================================================================
+# cut: a workflows-permission refusal of the tag push falls back to the API
+# ==============================================================================
+# The previous cut recreated the tag locally and pushed it to origin, so
+# delete it from both: cut must take the new-tag path and actually push (a
+# tag already on origin at the same commit makes git push a no-op that never
+# reaches the pre-receive hook). The hook then refuses the push with
+# GitHub's App-token workflows message, and cut must publish the tag through
+# the Git Data API instead and still release.
+git_in "$PROJ" tag -d v0.2.2 >/dev/null
+git --git-dir="$ORIGIN" tag -d v0.2.2 >/dev/null
+rm -f "$STATE/release-exists"
+touch "$STATE/refuse-tag-push"
+: >"$LOG"
+: >"$TEST_GITHUB_OUTPUT"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (api fallback): exit 0" "0" "$rc"
+assert_contains "cut (api fallback): reports the refusal" "refused (the App token" "$out"
+assert_contains "cut (api fallback): reports the retry" "Git Data API" "$out"
+assert_contains "cut (api fallback): reports the release" "released v0.2.2" "$out"
+log="$(cat "$LOG")"
+assert_contains "cut (api fallback): tag object created via the API" "api repos/hivecommons/hotshot/git/tags -f tag=v0.2.2" "$log"
+assert_contains "cut (api fallback): tag object points at the notes commit" "-f object=$NOTES_SHA" "$log"
+assert_contains "cut (api fallback): ref created via the API" "api repos/hivecommons/hotshot/git/refs -f ref=refs/tags/v0.2.2" "$log"
+assert_contains "cut (api fallback): release created after the fallback" "release create v0.2.2" "$log"
+assert_eq "cut (api fallback): tag is annotated" "tag" "$(git_in "$PROJ" cat-file -t v0.2.2)"
+assert_eq "cut (api fallback): tag points at the release-notes commit" "$NOTES_SHA" "$(git_in "$PROJ" rev-parse 'v0.2.2^{commit}')"
+assert_eq "cut (api fallback): outputs the tag for the Windows MSI job" "tag=v0.2.2" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# ==============================================================================
+# cut: when the API refuses the ref too, cut fails with the manual recovery
+# ==============================================================================
+# The refused push left origin without the tag (the API fallback above was
+# the gh stub, not a real push), and the preceding cut recreated it locally,
+# so deleting the local tag alone puts cut back on the push path.
+git_in "$PROJ" tag -d v0.2.2 >/dev/null
+rm -f "$STATE/release-exists"
+touch "$STATE/api-ref-fails"
+: >"$LOG"
+: >"$TEST_GITHUB_OUTPUT"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "cut (api refused): non-zero exit" 0; else check "cut (api refused): non-zero exit" 1; fi
+assert_contains "cut (api refused): names the failure" "FAIL: could not publish the v0.2.2 tag" "$out"
+assert_contains "cut (api refused): gives the by-hand recovery" "git tag -s v0.2.2" "$out"
+if grep -q "release create" "$LOG"; then check "cut (api refused): no release created" 1; else check "cut (api refused): no release created" 0; fi
+assert_eq "cut (api refused): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# ==============================================================================
+# cut: an unrelated push failure fails loudly without trying the API
+# ==============================================================================
+# Origin still has no tag (the api-refused cut never pushed one), so the
+# local deletion alone again makes cut push through the hook.
+git_in "$PROJ" tag -d v0.2.2 >/dev/null
+rm -f "$STATE/release-exists" "$STATE/api-ref-fails" "$STATE/refuse-tag-push"
+touch "$STATE/refuse-tag-push-generic"
+: >"$LOG"
+: >"$TEST_GITHUB_OUTPUT"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "cut (push fails): non-zero exit" 0; else check "cut (push fails): non-zero exit" 1; fi
+assert_contains "cut (push fails): surfaces the push error" "connection reset by peer" "$out"
+assert_contains "cut (push fails): names the failure" "FAIL: could not publish the v0.2.2 tag" "$out"
+if grep -q "api repos/" "$LOG"; then check "cut (push fails): no API fallback attempted" 1; else check "cut (push fails): no API fallback attempted" 0; fi
+assert_eq "cut (push fails): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
+rm -f "$STATE/refuse-tag-push-generic"
 
 # ==============================================================================
 # cut: a section with no introducing commit fails instead of tagging HEAD

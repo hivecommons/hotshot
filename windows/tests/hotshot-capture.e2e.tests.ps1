@@ -305,6 +305,14 @@ Describe 'hotshot-capture.ps1' {
             (Get-StubCall 'Add-HotshotDiagnosticLog').Line | Should -Be "hotshot: $expected"
             (Get-StubCall 'Show-HotshotFailureNotification').Message | Should -Be $expected
         }
+
+        It 'includes the exception message when verbose logging is on' {
+            $env:HOTSHOT_VERBOSE_LOGGING = '1'
+            $result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage
+            $result.ExitCode | Should -Be 1 -Because $result.Stderr
+            (Get-StubCall 'Show-HotshotFailureNotification')[-1].Message |
+                Should -Be 'capture failed unexpectedly (InvalidOperationException: boom at C:\secret\shots\hotshot-stub.png)'
+        }
     }
 
     It 'passes the plain CLI classification through unchanged' {

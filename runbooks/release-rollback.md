@@ -4,6 +4,20 @@ hotshot is built from source on each machine (`scripts/build.sh`, or `scripts/bu
 
 Releases are cut automatically: when a release-notes PR merges (entries move from `[Unreleased]` into a new version section of `CHANGELOG.md`), the Release workflow tags that commit, publishes the GitHub Release, and opens the Homebrew tap formula bump PR (see CONTRIBUTING.md, "Releases"). To pull back a bad release, fix forward: merge the fix to `main`, then merge a new release-notes PR to cut the next release; the next tap bump pins that tag. Delete the bad GitHub Release and its tag (`git push origin :refs/tags/vX.Y.Z`) only in the same step as, or after, that release-notes PR merges. While the bad version's section is still the newest released section in `CHANGELOG.md`, the Release workflow re-tags and re-publishes it (and rebuilds its MSI) on the next merge that touches `CHANGELOG.md`, so deleting the tag first just brings the bad release back. If the bad release must disappear before a fix is ready, also disable the Release workflow (Actions → the "Release" workflow defined in `.github/workflows/release.yml` → Disable workflow; the MSI workflow in `.github/workflows/release-windows.yml` shares the name "Release" and can stay enabled) until the replacement release-notes PR merges.
 
+## When a release did not cut
+
+A dated section in `CHANGELOG.md` does not prove the release exists. After a release-notes PR merges, and before telling anyone a fix has shipped, check `gh release view vX.Y.Z --repo hivecommons/hotshot`. If it is missing, open the failed run (`gh run list --repo hivecommons/hotshot --workflow release.yml`). When the tag push was refused, the log prints these steps with the version and the release-notes commit filled in; run them from a clone with your own credentials:
+
+```sh
+git checkout main && git pull
+git tag -s vX.Y.Z -m 'hotshot X.Y.Z' <commit-from-log>
+git push origin vX.Y.Z          # starts only the Windows MSI build
+bash scripts/release.sh cut     # run right away: publishes the Release with the CHANGELOG notes
+bash scripts/release.sh tap     # opens the Homebrew bump PR; needs HOTSHOT_TAP_TOKEN exported (write access to hivecommons/homebrew-hive)
+```
+
+If the MSI job finishes before `cut` runs, it creates the Release with generated notes and `cut` then reports nothing to do. Copy the version's `CHANGELOG.md` section into a file and run `gh release edit vX.Y.Z --repo hivecommons/hotshot --notes-file <file>`; `tap` is still needed.
+
 ## Detect
 
 - After a pull and rebuild, the symptoms in [injection-failure.md](injection-failure.md) appear: screenshots are captured but nothing lands in the terminal, or diagnostics such as `watcher.open_failed` or `applescript.error` appear that did not before.

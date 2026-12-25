@@ -146,9 +146,12 @@ cmd_cut() {
         git -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" tag -a "$tag" -m "hotshot $version" "$sha"
         if ! push_tag "$tag" "$sha" "$version"; then
             echo "FAIL: could not publish the $tag tag from CI (see the push error above)" >&2
-            echo "Cut the release by hand instead (CONTRIBUTING.md, Releases):" >&2
+            echo "Cut the release by hand instead (runbooks/release-rollback.md, When a release did not cut):" >&2
+            echo "  git checkout main && git pull" >&2
             echo "  git tag -s $tag -m 'hotshot $version' $sha && git push origin $tag" >&2
-            echo "(a person-pushed v* tag also fires the Windows MSI build directly)" >&2
+            echo "The tag push starts only the Windows MSI build, not this workflow, so right away also run:" >&2
+            echo "  bash scripts/release.sh cut   # publishes the GitHub Release with the CHANGELOG notes, before the MSI job creates it with generated ones" >&2
+            echo "  bash scripts/release.sh tap   # opens the Homebrew bump PR; needs HOTSHOT_TAP_TOKEN exported (write access to $TAP_REPO)" >&2
             exit 1
         fi
         if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then

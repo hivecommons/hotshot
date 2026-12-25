@@ -12,6 +12,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 - Windows: an unexpected error during a hotkey capture (for example the clipboard image could not be read) now logs `hotshot: capture failed unexpectedly (<type>)` and raises the failure notification, instead of ending the hidden window with no trace.
 - Release automation: `scripts/release.sh cut` now retries a refused release-tag push through the Git Data API, and fails with the by-hand recovery (`git tag -s … && git push origin <tag>`) when both are refused. GitHub rejects a tag push by the default `GITHUB_TOKEN` whenever the tagged commit's `.github/workflows/` tree differs from any branch tip — a workflows permission that token can never hold — and the tag deliberately lands on the release-notes commit, so any workflow change merged after the notes leaves the trees different; the automation's own first run hit exactly that and cut no release (#405).
+- Release automation: when the release tag cannot be published, `scripts/release.sh cut` now prints the whole by-hand recovery. The tag push alone starts only the Windows MSI build, so the message also gives the `cut` and `tap` runs that publish the CHANGELOG notes and open the Homebrew bump PR, and `runbooks/release-rollback.md` gains a "When a release did not cut" section (#447).
 
 ## [0.3.0] - 2026-12-23
 

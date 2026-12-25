@@ -368,7 +368,10 @@ out="$(run_release "$PROJ" cut 2>&1)"
 rc=$?
 if [ "$rc" -ne 0 ]; then check "cut (api refused): non-zero exit" 0; else check "cut (api refused): non-zero exit" 1; fi
 assert_contains "cut (api refused): names the failure" "FAIL: could not publish the v0.2.2 tag" "$out"
-assert_contains "cut (api refused): gives the by-hand recovery" "git tag -s v0.2.2" "$out"
+assert_contains "cut (api refused): gives the by-hand recovery" "git tag -s v0.2.2 -m 'hotshot 0.2.2' $NOTES_SHA && git push origin v0.2.2" "$out"
+assert_contains "cut (api refused): recovery publishes the CHANGELOG notes" "bash scripts/release.sh cut" "$out"
+assert_contains "cut (api refused): recovery opens the tap bump" "bash scripts/release.sh tap" "$out"
+assert_contains "cut (api refused): recovery names the tap token" "HOTSHOT_TAP_TOKEN" "$out"
 if grep -q "release create" "$LOG"; then check "cut (api refused): no release created" 1; else check "cut (api refused): no release created" 0; fi
 assert_eq "cut (api refused): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
 

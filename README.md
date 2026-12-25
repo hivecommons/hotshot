@@ -78,7 +78,7 @@ Releases are tagged with `v`-prefixed semantic versions; see the [latest release
 ```bash
 git clone https://github.com/hivecommons/hotshot.git
 cd hotshot
-git checkout v0.2.2
+git checkout v0.3.0
 bash scripts/build.sh
 sudo cp .build/release/hotshot /usr/local/bin/
 ```

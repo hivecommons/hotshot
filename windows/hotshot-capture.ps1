@@ -23,15 +23,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'HotshotCapture.psm1') -Force
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-
-Add-Type -Namespace Hotshot -Name Native -MemberDefinition @'
-[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-[DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
-'@
 
 function Fail([string]$msg) {
     $line = "hotshot: $msg"
@@ -48,6 +39,29 @@ function Fail([string]$msg) {
     Add-HotshotDiagnosticLog -Line $line
     exit 1
 }
+
+# Any other terminating error would end the script with its text going only to
+# the hidden console: no log line, no toast. Route it through Fail. Exception
+# messages can embed the screenshot path, so only the type is shown unless
+# verbose logging is on (#77).
+trap {
+    # Without the module there is nothing to report through: rethrow.
+    if (-not (Get-Command Get-HotshotVerboseLogging -ErrorAction SilentlyContinue)) { break }
+    $unexpected = $_.Exception.GetBaseException()
+    $detail = $unexpected.GetType().Name
+    if (Get-HotshotVerboseLogging) { $detail = "${detail}: $($unexpected.Message)" }
+    Fail "capture failed unexpectedly ($detail)"
+}
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+Add-Type -Namespace Hotshot -Name Native -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+'@
 
 # --- 0. remember the focused terminal BEFORE the capture overlay -------------
 $termHwnd = [Hotshot.Native]::GetForegroundWindow()

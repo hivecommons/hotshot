@@ -101,6 +101,9 @@ function Set-HotshotClipboardDataObject {
 function Get-TargetCli {
     param([uint32]$RootPid)
     Write-StubCall 'Get-TargetCli' @{ RootPid = $RootPid }
+    if ($env:HOTSHOT_TEST_DETECT_FAIL -eq '1') {
+        throw [System.InvalidOperationException]::new('boom at C:\secret\shots\hotshot-stub.png')
+    }
     return $env:HOTSHOT_TEST_CLI
 }
 
@@ -279,6 +282,28 @@ Describe 'hotshot-capture.ps1' {
             $mirror = Get-StubCall 'Add-HotshotDiagnosticLog'
             $mirror.Count | Should -Be 1
             $mirror[0].Line | Should -Be 'hotshot [INFO] terminal.cli_detected: cli=claude'
+        }
+    }
+
+    Context 'unexpected error outside the handled steps' {
+        BeforeEach {
+            $env:HOTSHOT_TEST_DETECT_FAIL = '1'
+            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage
+        }
+
+        AfterEach {
+            Remove-Item Env:HOTSHOT_TEST_DETECT_FAIL -ErrorAction SilentlyContinue
+        }
+
+        It 'exits 1 and stops before typing' {
+            $script:Result.ExitCode | Should -Be 1 -Because $script:Result.Stderr
+            (Get-StubCall 'Invoke-HotshotInjection').Count | Should -Be 0
+        }
+
+        It 'logs and notifies the failure type without the exception message' {
+            $expected = 'capture failed unexpectedly (InvalidOperationException)'
+            (Get-StubCall 'Add-HotshotDiagnosticLog').Line | Should -Be "hotshot: $expected"
+            (Get-StubCall 'Show-HotshotFailureNotification').Message | Should -Be $expected
         }
     }
 

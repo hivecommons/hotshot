@@ -12,15 +12,19 @@ the macOS app, Linux script, and Windows helper.
 - Clipboard enrichment with image data, file URLs, and shell-escaped text paths.
 - Isolated Linux and Windows tests (with external tools replaced by test doubles) plus extracted `HotshotCore` helpers for
   shared macOS decision logic.
-- Tagged releases (v0.1.0, v0.2.0, v0.2.1, v0.2.2) and a Homebrew install path via the
-  `hivecommons/homebrew-hive` tap (`brew install hivecommons/hive/hotshot`).
+- Tagged releases (v0.1.0, v0.2.0, v0.2.1, v0.2.2, v0.3.0) and a Homebrew install path
+  via the `hivecommons/homebrew-hive` tap (`brew install hivecommons/hive/hotshot`).
+- A per-user Windows MSI attached to releases from v0.3.0, and release automation that
+  tags and publishes from the CHANGELOG.
 
 ## Near term
 
 1. **Package distribution:** extend first-class install paths beyond Homebrew
-   on macOS. The next channel is a Windows winget package, tracked in
-   #422 (installer artifact, release pipeline, manifest submission, docs);
-   Linux distro packages are the follow-on candidate after that.
+   on macOS. The Windows winget package is tracked in #422: the installer and
+   release pipeline shipped in v0.3.0, and the manifest is submitted as
+   [microsoft/winget-pkgs#517331](https://github.com/microsoft/winget-pkgs/pull/517331).
+   The install docs follow once it merges. Linux distro packages are the
+   follow-on candidate after that.
 2. **Cross-platform parity (consistent behavior):** keep Linux Wayland/X11
    (Linux display systems) and Windows behavior aligned
    with macOS for clipboard modes, typed injection, warning paths, and safe

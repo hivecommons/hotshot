@@ -41,7 +41,9 @@ jobs:
       # and forwards `team`/`branch` to it, which `fossa test` rejects. So:
       # always analyze (upload), then on PRs run the policy test separately.
       - name: Run FOSSA scan
+        id: fossa-scan
         if: env.FOSSA_API_KEY != ''
+        continue-on-error: true
         uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
         with:
           api-key: ${{ secrets.FOSSA_API_KEY }}
@@ -49,8 +51,71 @@ jobs:
           team: Hive Commons
           branch: ${{ github.head_ref || github.ref_name }}
 
+      # The FOSSA CLI download endpoint 503s for minutes at a time (#462), and
+      # the action's own back-to-back retries all land inside the same outage,
+      # so the analyzed revision never reaches the FOSSA org — which then fails
+      # `fossa test --diff` on every PR based on that commit. The first attempt
+      # is `continue-on-error`; the wait below puts the retry outside the
+      # outage window (a retry that fires the moment the first attempt fails
+      # lands inside the same 503 burst), and the retry owns the job's verdict,
+      # so a persistent analyze failure still fails the check.
+      - name: Wait out the FOSSA CLI download outage
+        if: env.FOSSA_API_KEY != '' && steps.fossa-scan.outcome == 'failure'
+        run: sleep 240
+
+      - name: Retry FOSSA scan after transient failure
+        if: env.FOSSA_API_KEY != '' && steps.fossa-scan.outcome == 'failure'
+        uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
+        with:
+          api-key: ${{ secrets.FOSSA_API_KEY }}
+          project: hivecommons/hotshot
+          team: Hive Commons
+          branch: ${{ github.head_ref || github.ref_name }}
+
+      # `fossa test --diff <base sha>` needs the BASE revision to exist in the
+      # FOSSA org, and only main's own push runs upload it. When that push run
+      # failed (#462: a transient CLI-download 503 left 8115e22 unuploaded),
+      # every PR based on the commit fails with "Revision for locator ... was
+      # not found", and no re-run of the PR can fix it. So this step is
+      # `continue-on-error` and, when it fails, the steps below backfill the
+      # missing base revision and re-run the test; the retest keeps the gate,
+      # so a real policy issue still fails the job.
       - name: Run FOSSA policy test
+        id: fossa-test
         if: env.FOSSA_API_KEY != '' && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
+        with:
+          api-key: ${{ secrets.FOSSA_API_KEY }}
+          project: hivecommons/hotshot
+          run-tests: true
+          test-diff-revision: ${{ github.event.pull_request.base.sha }}
+
+      - name: Checkout base revision
+        if: env.FOSSA_API_KEY != '' && github.event_name == 'pull_request' && steps.fossa-test.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Backfill base revision to FOSSA
+        if: env.FOSSA_API_KEY != '' && github.event_name == 'pull_request' && steps.fossa-test.outcome == 'failure'
+        uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
+        with:
+          api-key: ${{ secrets.FOSSA_API_KEY }}
+          project: hivecommons/hotshot
+          team: Hive Commons
+          branch: ${{ github.event.pull_request.base.ref }}
+
+      # `fossa test` resolves the current side of the diff from the checked-out
+      # HEAD, so restore the pull request's merge ref before retesting —
+      # retesting with the base still checked out would diff the base against
+      # itself and pass unconditionally.
+      - name: Restore pull request checkout
+        if: env.FOSSA_API_KEY != '' && github.event_name == 'pull_request' && steps.fossa-test.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Re-run FOSSA policy test
+        if: env.FOSSA_API_KEY != '' && github.event_name == 'pull_request' && steps.fossa-test.outcome == 'failure'
         uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
         with:
           api-key: ${{ secrets.FOSSA_API_KEY }}

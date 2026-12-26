@@ -14,9 +14,20 @@ function Get-TargetCli {
     param([uint32]$RootPid)
 
     if (-not $RootPid) { return 'unknown' }
-    $all = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    $cimError = $null
+    $all = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -ErrorVariable cimError |
         Select-Object ProcessId, ParentProcessId, Name, CommandLine
-    if (-not $all) { return 'unknown' }
+    if (-not $all) {
+        # A running Windows session always has processes, so an empty answer
+        # means the query failed. Parity with the macOS and Linux event: without
+        # it the fallback reads as an ordinary `cli=unknown` detection. The
+        # error id names the failure and carries no path or command line.
+        $reason = 'no processes returned'
+        if ($cimError) { $reason = $cimError[0].FullyQualifiedErrorId }
+        Write-HotshotDiagnostic -Severity WARN -Event 'cli.detection_unavailable' `
+            -Detail "Win32_Process query failed: $reason"
+        return 'unknown'
+    }
     $byParent = $all | Group-Object ParentProcessId -AsHashTable -AsString
 
     $sawPlain = $false

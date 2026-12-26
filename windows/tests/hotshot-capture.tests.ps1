@@ -197,6 +197,27 @@ Describe 'Get-TargetCli' {
         Get-TargetCli 100 | Should -Be 'unknown'
     }
 
+    It 'warns cli.detection_unavailable when the process query fails' {
+        Mock Get-CimInstance -ModuleName HotshotCapture {
+            Write-Error -Message 'Access denied' -ErrorId 'HRESULT 0x80041003'
+        }
+        Mock Write-HotshotDiagnostic -ModuleName HotshotCapture {}
+        Get-TargetCli 100 | Should -Be 'unknown'
+        Should -Invoke Write-HotshotDiagnostic -ModuleName HotshotCapture -Times 1 -Exactly -ParameterFilter {
+            $Severity -eq 'WARN' -and $Event -eq 'cli.detection_unavailable' -and
+            $Detail -like 'Win32_Process query failed: HRESULT 0x80041003*'
+        }
+    }
+
+    It 'warns cli.detection_unavailable when the process query returns nothing' {
+        Mock Get-CimInstance -ModuleName HotshotCapture { @() }
+        Mock Write-HotshotDiagnostic -ModuleName HotshotCapture {}
+        Get-TargetCli 100 | Should -Be 'unknown'
+        Should -Invoke Write-HotshotDiagnostic -ModuleName HotshotCapture -Times 1 -Exactly -ParameterFilter {
+            $Detail -eq 'Win32_Process query failed: no processes returned'
+        }
+    }
+
     It 'returns unknown when Get-CimInstance yields no processes' {
         Mock Get-CimInstance -ModuleName HotshotCapture { @() }
 

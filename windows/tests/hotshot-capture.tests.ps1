@@ -199,7 +199,7 @@ Describe 'Get-TargetCli' {
 
     It 'warns cli.detection_unavailable when the process query fails' {
         Mock Get-CimInstance -ModuleName HotshotCapture {
-            Write-Error -Message 'Access denied' -ErrorId 'HRESULT 0x80041003'
+            Write-Error -Message 'Access denied' -ErrorId 'HRESULT 0x80041003' -ErrorAction SilentlyContinue
         }
         Mock Write-HotshotDiagnostic -ModuleName HotshotCapture {}
         Get-TargetCli 100 | Should -Be 'unknown'

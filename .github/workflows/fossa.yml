@@ -55,9 +55,14 @@ jobs:
       # the action's own back-to-back retries all land inside the same outage,
       # so the analyzed revision never reaches the FOSSA org — which then fails
       # `fossa test --diff` on every PR based on that commit. The first attempt
-      # is `continue-on-error` and this retry, a few minutes later, rides out
-      # the outage and owns the job's verdict, so a persistent analyze failure
-      # still fails the check.
+      # is `continue-on-error`; the wait below puts the retry outside the
+      # outage window (a retry that fires the moment the first attempt fails
+      # lands inside the same 503 burst), and the retry owns the job's verdict,
+      # so a persistent analyze failure still fails the check.
+      - name: Wait out the FOSSA CLI download outage
+        if: env.FOSSA_API_KEY != '' && steps.fossa-scan.outcome == 'failure'
+        run: sleep 240
+
       - name: Retry FOSSA scan after transient failure
         if: env.FOSSA_API_KEY != '' && steps.fossa-scan.outcome == 'failure'
         uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0

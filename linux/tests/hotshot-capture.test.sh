@@ -199,6 +199,13 @@ check "ydotool_supports_escape_flag: help lacking --escape -> no" "$ok"
 ok=1; ( PATH="$YDOPROBE/dead:$PATH"; ydotool_supports_escape_flag ) || ok=0
 check "ydotool_supports_escape_flag: ydotool that cannot run -> no" "$ok"
 
+# The runbook tells an operator how to spot an installed script that predates
+# the #466 fix; the marker it greps for must really be in the shipped script.
+marker="$(grep -oE "grep -c -- '[^']+' \"\\\$\(command -v hotshot-capture\)\"" \
+    "$(dirname "$SCRIPT")/../runbooks/injection-failure.md" | cut -d"'" -f2)"
+ok=1; [ -n "$marker" ] && grep -q -- "$marker" "$SCRIPT" && ok=0
+check "runbook: the #466 fix marker is present in hotshot-capture.sh" "$ok"
+
 # ==============================================================================
 # log_event / append_log / redact (issue #77: redacted local diagnostics;
 # issue #414: the lines are mirrored to a bounded local log so a hotkey

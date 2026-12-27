@@ -72,6 +72,7 @@ eval "$(extract_fn has_shell_metachars)"
 eval "$(extract_fn default_pictures_dir)"
 eval "$(extract_fn normalize_shot_dir)"
 eval "$(extract_fn have)"
+eval "$(extract_fn ydotool_supports_escape_flag)"
 eval "$(extract_fn children_fallback)"
 eval "$(extract_fn descendants)"
 eval "$(extract_fn classify_cli)"
@@ -163,6 +164,40 @@ NOXDG="$TMP/noxdg"
 mkdir -p "$NOXDG"
 assert_eq "default_pictures_dir: falls back to \$HOME/Pictures" "/home/x/Pictures" \
     "$(unset XDG_PICTURES_DIR; HOME=/home/x PATH="$NOXDG" default_pictures_dir)"
+
+# ==============================================================================
+# ydotool_supports_escape_flag (issue #466: ydotool 1.0.4 drops unknown
+# backslash escapes from typed strings; --escape=0 disables it, but older
+# releases reject the option, so it is passed only on the probe's say-so)
+# ==============================================================================
+YDOPROBE="$TMP/ydoprobe"
+mkdir -p "$YDOPROBE/new" "$YDOPROBE/old" "$YDOPROBE/dead"
+cat >"$YDOPROBE/new/ydotool" <<'EOF'
+#!/usr/bin/env bash
+# ydotool >= 1.0.4: help lists the option.
+echo "Usage: type [OPTION]... [STRINGS]..."
+echo "  -e, --escape=BOOL          Escape enable (1) or disable (0)"
+EOF
+cat >"$YDOPROBE/old/ydotool" <<'EOF'
+#!/usr/bin/env bash
+# ydotool <= 1.0.3: no --escape in the option list.
+echo "Usage: type [OPTION]... [STRINGS]..."
+echo "  -d, --key-delay=N          Delay N milliseconds between keys"
+EOF
+cat >"$YDOPROBE/dead/ydotool" <<'EOF'
+#!/usr/bin/env bash
+# ydotoold not running: connect fails, no help at all.
+echo "failed to connect socket: No such file or directory"
+exit 2
+EOF
+chmod +x "$YDOPROBE"/*/ydotool
+
+ok=1; ( PATH="$YDOPROBE/new:$PATH"; ydotool_supports_escape_flag ) && ok=0
+check "ydotool_supports_escape_flag: help advertising --escape -> yes" "$ok"
+ok=1; ( PATH="$YDOPROBE/old:$PATH"; ydotool_supports_escape_flag ) || ok=0
+check "ydotool_supports_escape_flag: help lacking --escape -> no" "$ok"
+ok=1; ( PATH="$YDOPROBE/dead:$PATH"; ydotool_supports_escape_flag ) || ok=0
+check "ydotool_supports_escape_flag: ydotool that cannot run -> no" "$ok"
 
 # ==============================================================================
 # log_event / append_log / redact (issue #77: redacted local diagnostics;
@@ -398,6 +433,7 @@ STUBS="$TMP/stubs"
 mkdir -p "$STUBS"
 TYPELOG="$TMP/typed.log"
 CLIPLOG="$TMP/clip.log"
+YDOLOG="$TMP/ydoargs.log"
 
 cat >"$STUBS/maim" <<'EOF'
 #!/usr/bin/env bash
@@ -779,24 +815,86 @@ check "e2e log cap: log trimmed to half the cap" $ok
 assert_eq "e2e log cap: newest bytes kept" \
     "$(printf '%s\n' "$grim_msg" | tail -c 10)" "$(cat "$CAPTRIM")"
 
-# wtype missing -> ydotool fallback types the text.
+# wtype missing -> ydotool fallback types the text. The stub is a ydotool
+# older than 1.0.4: no --escape in its option list, and an unknown long
+# option is rejected the way v0.1.8 does (exit 2, nothing typed), so the
+# capture script may not pass --escape=0 without probing first (issue #466).
 mkdir -p "$TMP/ydostubs"
 cp "$WSTUBS/grim" "$WSTUBS/slurp" "$WSTUBS/wl-copy" "$WSTUBS/swaymsg" "$TMP/ydostubs/"
 cat >"$TMP/ydostubs/ydotool" <<EOF
 #!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$YDOLOG"
+if [ "\$1" = type ] && [ "\$2" = --help ]; then
+    echo "Usage: type [OPTION]... [STRINGS]..."
+    echo "  -d, --key-delay=N          Delay N milliseconds between keys"
+    exit 0
+fi
+for a in "\$@"; do
+    if [ "\$a" = "--escape=0" ]; then
+        echo "ydotool: type: error: unrecognised option '--escape=0'" >&2
+        exit 2
+    fi
+done
 while [ "\$1" != "--" ]; do shift; done
 shift
 printf '%s' "\$*" >>"$TYPELOG"
 EOF
 chmod +x "$TMP/ydostubs"/*
 root="$(spawn_tree claude)"
-rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG"
+rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG" "$YDOLOG"
 shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$HOTSHOT_LOG_FILE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
     PATH="$TMP/ydostubs:/usr/bin:/bin" HOTSHOT_DIR="$TMP/wshots" \
     HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full)"
 rc=$?
 assert_eq "e2e wayland ydotool fallback: exit 0" "0" "$rc"
 assert_eq "e2e wayland ydotool fallback: typed bracketed path" "[$shot] " "$(cat "$TYPELOG")"
+ok=1; ! grep -q -- "--escape=0" "$YDOLOG" && ok=0
+check "e2e wayland ydotool fallback: --escape=0 not passed to a ydotool without it" $ok
+
+# wtype missing and ydotool is 1.0.4 (issue #466): command-line strings are
+# escape-processed unless --escape=0 is passed, and every escape the tool
+# does not know drops BOTH characters -- a shell-escaped path from a spaced
+# directory would arrive mangled. The stub advertises --escape in its help
+# (so the probe passes it) and mangles exactly like the real tool.
+YDO14="$TMP/ydo14"
+mkdir -p "$YDO14"
+cp "$WSTUBS/grim" "$WSTUBS/slurp" "$WSTUBS/wl-copy" "$WSTUBS/swaymsg" "$YDO14/"
+cat >"$YDO14/ydotool" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$YDOLOG"
+if [ "\$1" = type ] && [ "\$2" = --help ]; then
+    echo "Usage: type [OPTION]... [STRINGS]..."
+    echo "  -e, --escape=BOOL          Escape enable (1) or disable (0)"
+    exit 0
+fi
+text=""
+sawsep=0
+for a in "\$@"; do
+    if [ "\$sawsep" = 0 ]; then
+        [ "\$a" = "--" ] && sawsep=1
+    else
+        text="\$text\$a"
+    fi
+done
+case " \$* " in
+    *" --escape=0 "*) ;;
+    *) text="\${text//\\\\?/}" ;;
+esac
+printf '%s' "\$text" >>"$TYPELOG"
+EOF
+chmod +x "$YDO14"/*
+root="$(spawn_tree copilot)"
+mkdir -p "$TMP/ydo14 spaced"
+rm -f "$TYPELOG" "$CLIPLOG" "$GRIMLOG" "$YDOLOG"
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$HOTSHOT_LOG_FILE" WAYLAND_DISPLAY=wayland-1 SWAYSOCK="$TMP/sway.sock" \
+    PATH="$YDO14:/usr/bin:/bin" HOTSHOT_DIR="$TMP/ydo14 spaced" \
+    HOTSHOT_TEST_FOCUS_PID="$root" bash "$SCRIPT" --full)"
+rc=$?
+assert_eq "e2e wayland ydotool 1.0.4: exit 0" "0" "$rc"
+esc="$(shell_escape "$shot")"
+assert_eq "e2e wayland ydotool 1.0.4: typed escaped path from a spaced dir unchanged" "$esc " "$(cat "$TYPELOG")"
+grep -q -- "--escape=0" "$YDOLOG"
+check "e2e wayland ydotool 1.0.4: escape processing disabled via --escape=0" $?
 
 # Hyprland focus detection: hyprctl activewindow -j supplies the pid.
 HYPRSTUBS="$TMP/hyprstubs"

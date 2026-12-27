@@ -253,6 +253,191 @@ final class RepoMetadataDriftTests: XCTestCase {
         }
     }
 
+    // MARK: - runbooks: release-rollback claims
+
+    /// `runbooks/release-rollback.md` restates facts that live elsewhere:
+    /// which artifacts a release publishes, which scripts and installers
+    /// exist, what the release workflows are called, and which
+    /// `scripts/release.sh` subcommands, flags and tokens the operator needs.
+    /// `scripts/runbook-events.sh` already pins its event names and fatal
+    /// messages; these tests pin the rest (the claims test accepted on
+    /// hivecommons/docs#966). The runbook said "no published binary" for a
+    /// release after v0.3.0 started attaching a Windows MSI; the artifact
+    /// check below fails on that text.
+    private static let rollbackRunbook = "runbooks/release-rollback.md"
+    private static let releaseWorkflow = ".github/workflows/release.yml"
+    private static let windowsReleaseWorkflow = ".github/workflows/release-windows.yml"
+    private static let releaseScript = "scripts/release.sh"
+
+    /// Wording that says a release has nothing to download.
+    private static let noPublishedArtifactPattern =
+        "\\bno (?:published|prebuilt|downloadable|released) (?:binary|binaries|installers?|artifacts?|packages?|builds?)\\b"
+
+    /// The `.msi` asset name `release-windows.yml` uploads with
+    /// `gh release upload`, with `$env:VERSION` written as the runbook's
+    /// `X.Y.Z` placeholder; nil when the workflow uploads no MSI.
+    private func uploadedMSIName(in workflow: String) throws -> String? {
+        try captures("gh release upload \\S+ \"([^\"]+\\.msi)\"", in: workflow).first?
+            .replacingOccurrences(of: "$env:VERSION", with: "X.Y.Z")
+    }
+
+    /// What `runbook` gets wrong about the published release artifacts,
+    /// given the text of the MSI release workflow. Empty when it is right.
+    private func rollbackArtifactClaimErrors(runbook: String, windowsWorkflow: String) throws -> [String] {
+        guard let msi = try uploadedMSIName(in: windowsWorkflow) else {
+            return runbook.contains(".msi")
+                ? ["the runbook names an MSI, but \(Self.windowsReleaseWorkflow) uploads none"] : []
+        }
+        var errors: [String] = []
+        if let claim = runbook.range(
+            of: Self.noPublishedArtifactPattern, options: [.regularExpression, .caseInsensitive])
+        {
+            errors.append(
+                "the runbook says \"\(runbook[claim])\", but \(Self.windowsReleaseWorkflow) attaches \(msi) to each release")
+        }
+        if !runbook.contains(msi) {
+            errors.append("the runbook does not name the release asset \(msi) that \(Self.windowsReleaseWorkflow) uploads")
+        }
+        return errors
+    }
+
+    func testRollbackRunbookMatchesThePublishedArtifacts() throws {
+        let windowsWorkflow = try repoText(Self.windowsReleaseWorkflow)
+        XCTAssertNotNil(try uploadedMSIName(in: windowsWorkflow), "release-windows.yml no longer uploads an MSI")
+        XCTAssertTrue(
+            try repoText(Self.releaseWorkflow).contains("uses: ./\(Self.windowsReleaseWorkflow)"),
+            "release.yml no longer calls release-windows.yml, so a cut release may carry no MSI")
+        let errors = try rollbackArtifactClaimErrors(
+            runbook: try repoText(Self.rollbackRunbook), windowsWorkflow: windowsWorkflow)
+        XCTAssertEqual(errors, [], "\(Self.rollbackRunbook) is out of step with the release artifacts")
+    }
+
+    /// The artifact check must catch the text that shipped before this test:
+    /// "no published binary" while the MSI workflow attaches an installer.
+    func testRollbackArtifactCheckRejectsANoPublishedBinaryClaim() throws {
+        let windowsWorkflow = try repoText(Self.windowsReleaseWorkflow)
+        let stale = "Releases are tagged on GitHub, but there is no auto-updater and no published binary, so a bad "
+            + "change only reaches a machine when its user pulls and rebuilds.\n"
+            + (try repoText(Self.rollbackRunbook))
+        let errors = try rollbackArtifactClaimErrors(runbook: stale, windowsWorkflow: windowsWorkflow)
+        XCTAssertEqual(errors.count, 1, "expected exactly the no-published-binary error, got \(errors)")
+        XCTAssertTrue(errors.first?.contains("no published binary") == true, "\(errors)")
+
+        XCTAssertEqual(
+            try rollbackArtifactClaimErrors(runbook: "See hotshot-X.Y.Z-x64.msi.", windowsWorkflow: "jobs: {}\n"),
+            ["the runbook names an MSI, but \(Self.windowsReleaseWorkflow) uploads none"])
+        XCTAssertEqual(
+            try rollbackArtifactClaimErrors(runbook: "No MSI here.", windowsWorkflow: windowsWorkflow).count, 1,
+            "a runbook that never names the uploaded MSI must fail")
+    }
+
+    func testRollbackRunbookRepoPathsExist() throws {
+        let runbook = try repoText(Self.rollbackRunbook)
+        // Repo-relative paths written in prose or commands. The Windows
+        // Compare-Object step writes `windows\hotshot-capture.ps1`.
+        let paths = Set(
+            try captures(
+                "(?<=[\\s`(])((?:scripts|linux|windows|packaging|runbooks|\\.github/workflows)[/\\\\][A-Za-z0-9_./\\\\-]*[A-Za-z0-9_])",
+                in: runbook
+            ).map { $0.replacingOccurrences(of: "\\", with: "/") })
+        for expected in [
+            "scripts/build.sh", "scripts/bundle.sh", "scripts/release.sh", "linux/install.sh",
+            "windows/install.ps1", Self.releaseWorkflow, Self.windowsReleaseWorkflow,
+        ] {
+            XCTAssertTrue(paths.contains(expected), "expected the runbook to name \(expected); found \(paths.sorted())")
+        }
+        for path in paths.sorted() {
+            XCTAssertTrue(repoFileExists(path), "\(Self.rollbackRunbook) names \(path), which is not in the checkout")
+        }
+        // Relative Markdown links resolve next to the runbook.
+        for link in try captures("\\]\\(([^)#:\\s]+)(?:#[^)]*)?\\)", in: runbook) {
+            XCTAssertTrue(repoFileExists("runbooks/\(link)"), "\(Self.rollbackRunbook) links \(link), which does not exist")
+        }
+    }
+
+    func testRollbackRunbookNamesTheReleaseWorkflowsByTheirNames() throws {
+        let runbook = try repoText(Self.rollbackRunbook)
+        let workflowName = { (path: String) throws -> String in
+            try XCTUnwrap(
+                try self.captures("^name: *(.+?) *$", in: try self.repoText(path), options: .anchorsMatchLines).first,
+                "\(path) has no top-level name")
+        }
+        let releaseName = try workflowName(Self.releaseWorkflow)
+        let windowsName = try workflowName(Self.windowsReleaseWorkflow)
+        XCTAssertTrue(
+            runbook.contains("the \"\(releaseName)\" workflow defined in `\(Self.releaseWorkflow)`"),
+            "the runbook must tell the operator to disable the \"\(releaseName)\" workflow by its Actions name")
+        XCTAssertEqual(
+            windowsName, releaseName,
+            "the runbook says release-windows.yml shares the name \"\(releaseName)\"; update that sentence")
+        XCTAssertTrue(runbook.contains("shares the name \"\(windowsName)\""), "the runbook no longer explains the shared name")
+
+        // `gh run list --workflow X` and `gh workflow run X -f input=` name
+        // checked-in workflow files, and each input is a dispatch input.
+        let referenced = try captures("(?:--workflow|gh workflow run) ([A-Za-z0-9_.-]+\\.ya?ml)", in: runbook)
+        XCTAssertFalse(referenced.isEmpty, "expected the runbook to reference release workflows by file")
+        for file in referenced {
+            XCTAssertTrue(repoFileExists(".github/workflows/\(file)"), "the runbook references missing workflow \(file)")
+        }
+        let dispatches = try NSRegularExpression(pattern: "gh workflow run ([A-Za-z0-9_.-]+\\.ya?ml)[^`\\n]*?-f ([a-z_]+)=")
+        for match in dispatches.matches(in: runbook, range: NSRange(runbook.startIndex..., in: runbook)) {
+            let file = String(runbook[Range(match.range(at: 1), in: runbook)!])
+            let input = String(runbook[Range(match.range(at: 2), in: runbook)!])
+            let workflow = try repoText(".github/workflows/\(file)")
+            let start = try XCTUnwrap(workflow.range(of: "\n  workflow_dispatch:"), "\(file) has no workflow_dispatch trigger")
+            let rest = workflow[start.upperBound...]
+            let end = rest.range(of: "\n  [a-z_]+:", options: .regularExpression)?.lowerBound ?? rest.endIndex
+            XCTAssertTrue(
+                rest[..<end].contains("\n      \(input):"),
+                "the runbook dispatches \(file) with -f \(input)=, which is not a workflow_dispatch input")
+        }
+    }
+
+    func testRollbackRunbookCommandsMatchTheScripts() throws {
+        let runbook = try repoText(Self.rollbackRunbook)
+        let releaseScript = try repoText(Self.releaseScript)
+
+        let subcommands = Set(try captures("scripts/release\\.sh ([a-z]+)", in: runbook))
+        XCTAssertTrue(
+            subcommands.isSuperset(of: ["cut", "tap"]), "the runbook must tell the operator to run release.sh cut and tap")
+        let arms = Set(try captures("^ +([a-z]+)\\) cmd_", in: releaseScript, options: .anchorsMatchLines))
+        XCTAssertTrue(
+            subcommands.isSubset(of: arms), "the runbook runs release.sh \(subcommands.subtracting(arms).sorted()), which it lacks")
+
+        // Tokens the runbook asks for are the ones the script and workflow read.
+        let releaseWorkflow = try repoText(Self.releaseWorkflow)
+        let tokens = Set(try captures("\\b([A-Z][A-Z0-9_]*_TOKEN)\\b", in: runbook))
+        XCTAssertTrue(tokens.contains("HOTSHOT_TAP_TOKEN"), "the runbook must name HOTSHOT_TAP_TOKEN for a by-hand tap")
+        for token in tokens.sorted() {
+            XCTAssertTrue(
+                releaseScript.contains(token) || releaseWorkflow.contains("secrets.\(token)"),
+                "the runbook names \(token), which neither release.sh nor release.yml reads")
+        }
+
+        // A `--flag` the runbook passes to a repo script is one the script
+        // parses: in the same code span (`scripts/bundle.sh --install`), or
+        // as a bare `--flag` span on a line naming exactly one script.
+        let scriptPattern = "((?:scripts|linux)/[a-z-]+\\.sh)"
+        var checked = 0
+        for line in runbook.split(separator: "\n").map(String.init) {
+            var pairs: [(String, String)] = []
+            for span in try captures("`([^`]+)`", in: line) {
+                if let script = try captures("^(?:bash )?\(scriptPattern)", in: span).first {
+                    pairs += try captures(" (--[a-z-]+)", in: span).map { (script, $0) }
+                }
+            }
+            let scripts = Set(try captures(scriptPattern, in: line))
+            if scripts.count == 1, let script = scripts.first {
+                pairs += try captures("`(--[a-z-]+)`", in: line).map { (script, $0) }
+            }
+            for (script, flag) in pairs {
+                checked += 1
+                XCTAssertTrue(try repoText(script).contains(flag), "the runbook passes \(flag) to \(script), which does not parse it")
+            }
+        }
+        XCTAssertGreaterThanOrEqual(checked, 3, "expected the bundle.sh and linux/install.sh flags to be checked")
+    }
+
     // MARK: - OWNERS
 
     func testOwnersListsValidApproversAndReviewers() throws {

@@ -53,6 +53,12 @@ These lines have no event name and stop the run, so nothing reaches the terminal
 | `capture cancelled or timed out (no image appeared on the clipboard)` (Windows) | The Snipping overlay (`ms-screenclip:`) was dismissed, or no image reached the clipboard within 60 s. | If it was not cancelled on purpose, check that Snipping Tool is installed and that `ms-screenclip:` opens the overlay from Win+R. |
 | `cannot create screenshot directory`, `cannot reserve a screenshot file in`, `screenshot file was not created` (Linux), `could not save screenshot in` (Windows) | The screenshot folder is missing, not a directory, not writable, or the disk is full. On Windows the exception type follows in parentheses. | Rerun with `HOTSHOT_VERBOSE_LOGGING=1` to see the folder (and on Windows the full error), then check it is a writable directory with free space. |
 
+### Path typed with characters missing (Linux, Wayland with `ydotool`)
+
+`ydotool` 1.0.4 and later treat backslashes in typed text as escapes and drop each pair they do not recognise. Copilot, Aider, OpenCode and Gemini get a shell-escaped path, so a screenshot folder with spaces arrives as a path that does not exist. `ydotool` exits 0, so no warning is logged. hotshot v0.3.0 is affected (issue #466).
+
+Check the installed script with `grep -c -- '--escape=0' "$(command -v hotshot-capture)"`. A count of `0` means it lacks the fix: run `linux/install.sh` from an up-to-date `main` (or a release newer than v0.3.0), with the same `--prefix` as before. Until then, point the hotkey at a screenshot folder without spaces or other shell-special characters (`--dir`).
+
 ### AutoHotkey hotkey wrapper popup (Windows)
 
 The optional AutoHotkey wrapper (`windows/hotshot.ahk`, see `windows/README.md`) is not a capture script: when something is wrong it shows a popup titled `hotshot` instead of writing a `hotshot:` line, and no capture runs at all. The popup shows the interpolated script path in parentheses.

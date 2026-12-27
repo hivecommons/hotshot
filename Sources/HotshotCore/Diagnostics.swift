@@ -85,6 +85,8 @@ public enum DiagnosticEvent: String, CaseIterable {
     /// The macOS screenshot location changed while watching; the watch was re-bound.
     /// Not plain file activity; see `watcherDirectoryChange`.
     case watcherDirectoryChanged = "watcher.directory_changed"
+    /// The watched folder could not be listed, so new screenshots go unnoticed.
+    case watcherListFailed = "watcher.list_failed"
     case watcherNewFiles = "watcher.new_files"
     case watcherNewScreenshot = "watcher.new_screenshot"
     case watcherQuarantinedSkipped = "watcher.quarantined_skipped"

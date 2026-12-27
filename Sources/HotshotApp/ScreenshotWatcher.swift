@@ -12,6 +12,7 @@ public final class ScreenshotWatcher {
     private let verboseDiagnostics: () -> Bool
     private let diagnostic: Diagnostic
     private let visibilityDate: (String) -> Date?
+    private let listFiles: (String) throws -> Set<String>
     private var source: DispatchSourceFileSystemObject?
     private var debounceTimer: DispatchSourceTimer?
     private var lastSeen: Set<String> = []
@@ -30,6 +31,10 @@ public final class ScreenshotWatcher {
     /// unopenable folder logs the same ERROR every tick for as long as the
     /// app runs. Cleared when a watch starts or the caller stops watching.
     private var reportedOpenFailure: String?
+    /// The folder whose listing failure was last reported, so a folder that
+    /// stays unlistable is not reported again on every debounced check.
+    /// Cleared when a listing succeeds or the caller stops watching.
+    private var reportedListFailure: String?
 
     /// Called with the full path of a new, injectable screenshot.
     public var onNewScreenshot: ((_ path: String) -> Void)?
@@ -38,12 +43,14 @@ public final class ScreenshotWatcher {
         screenshotDirectory: @escaping () -> String,
         verboseDiagnostics: @escaping () -> Bool,
         diagnostic: @escaping Diagnostic,
-        visibilityDate: @escaping (String) -> Date? = fileVisibilityDate(atPath:)
+        visibilityDate: @escaping (String) -> Date? = fileVisibilityDate(atPath:),
+        listFiles: @escaping (String) throws -> Set<String> = listScreenshotFiles(in:)
     ) {
         self.screenshotDirectory = screenshotDirectory
         self.verboseDiagnostics = verboseDiagnostics
         self.diagnostic = diagnostic
         self.visibilityDate = visibilityDate
+        self.listFiles = listFiles
     }
 
     deinit { teardown() }
@@ -59,7 +66,8 @@ public final class ScreenshotWatcher {
         let dir = directory
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
-        lastSeen = snapshotScreenshotFiles(in: dir)
+        let baseline = Result { try listFiles(dir) }
+        lastSeen = (try? baseline.get()) ?? []
 
         let fd = open(dir, O_EVTONLY)
         guard fd >= 0 else {
@@ -87,6 +95,7 @@ public final class ScreenshotWatcher {
         watchedDirectory = dir
         reportedOpenFailure = nil
         diagnostic("watcher.started", .info, dir, nil)
+        noteListing(baseline, of: dir)
     }
 
     /// Re-binds when the configured path or the directory at that path changes.
@@ -121,6 +130,7 @@ public final class ScreenshotWatcher {
     public func stop() {
         wantsWatch = false
         reportedOpenFailure = nil
+        reportedListFailure = nil
         teardown()
     }
 
@@ -131,6 +141,19 @@ public final class ScreenshotWatcher {
         guard dir != reportedOpenFailure else { return }
         reportedOpenFailure = dir
         diagnostic(DiagnosticEvent.watcherOpenFailed.rawValue, .error, dir, nil)
+    }
+
+    /// Logs `watcher.list_failed` once per folder until a listing succeeds.
+    /// The folder can open for watching and still refuse to be listed, which
+    /// otherwise looks exactly like a folder that never gets a screenshot.
+    private func noteListing(_ listing: Result<Set<String>, Error>, of dir: String) {
+        guard case .failure = listing else {
+            reportedListFailure = nil
+            return
+        }
+        guard dir != reportedListFailure else { return }
+        reportedListFailure = dir
+        diagnostic(DiagnosticEvent.watcherListFailed.rawValue, .error, dir, nil)
     }
 
     /// Drops the live watch and its debounce timer without clearing the
@@ -168,7 +191,9 @@ public final class ScreenshotWatcher {
 
     func checkForNewScreenshots() {
         let dir = watchedDirectory ?? directory
-        let current = snapshotScreenshotFiles(in: dir)
+        let listing = Result { try listFiles(dir) }
+        noteListing(listing, of: dir)
+        let current = (try? listing.get()) ?? []
         let newFiles = newScreenshotFiles(previous: lastSeen, current: current)
         lastSeen = current
 

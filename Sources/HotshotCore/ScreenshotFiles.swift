@@ -73,8 +73,13 @@ public func findMostRecentScreenshot(in dir: String) -> String? {
 }
 
 public func snapshotScreenshotFiles(in dir: String) -> Set<String> {
-    let fm = FileManager.default
-    guard let files = try? fm.contentsOfDirectory(atPath: dir) else { return [] }
+    (try? listScreenshotFiles(in: dir)) ?? []
+}
+
+/// `snapshotScreenshotFiles` for callers that must tell a folder that could
+/// not be listed apart from one with no screenshots in it.
+public func listScreenshotFiles(in dir: String) throws -> Set<String> {
+    let files = try FileManager.default.contentsOfDirectory(atPath: dir)
     var result = Set<String>()
     for file in files {
         guard !isHiddenScreenshotFileName(file) else { continue }

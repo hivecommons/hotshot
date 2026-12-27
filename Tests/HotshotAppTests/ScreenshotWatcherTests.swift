@@ -248,6 +248,40 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertNotNil(events.first { $0.event == "watcher.started" })
     }
 
+    func testListingFailureIsReportedOncePerFolderUntilItRecovers() {
+        var listable = false
+        let watcher = ScreenshotWatcher(
+            screenshotDirectory: { self.directory },
+            verboseDiagnostics: { false },
+            diagnostic: { [weak self] event, severity, path, count in
+                self?.events.append(
+                    Event(event: event, severity: severity, path: path, count: count))
+            },
+            listFiles: { _ in
+                if listable { return [] }
+                throw CocoaError(.fileReadNoPermission)
+            })
+        func failures() -> [Event] { events.filter { $0.event == "watcher.list_failed" } }
+
+        watcher.start()
+        watcher.checkForNewScreenshots()
+
+        XCTAssertEqual(events.map(\.event), ["watcher.started", "watcher.list_failed"])
+        XCTAssertEqual(failures().first?.severity, .error)
+        XCTAssertEqual(failures().first?.path, directory)
+
+        listable = true
+        watcher.checkForNewScreenshots()
+        listable = false
+        watcher.checkForNewScreenshots()
+        XCTAssertEqual(failures().count, 2, "a failure after recovery is reported again")
+
+        watcher.stop()
+        watcher.start()
+        XCTAssertEqual(failures().count, 3, "a restarted watch reports it again")
+        watcher.stop()
+    }
+
     func testStartReportsOpenFailureForAnUnopenableDirectory() {
         let watcher = makeWatcher(directoryOverride: "/dev/null/hotshot-not-a-directory")
 

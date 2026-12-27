@@ -383,6 +383,7 @@ final class HotshotCoreTests: XCTestCase {
 
     func testSnapshotScreenshotFilesReturnsEmptyForMissingDirectory() {
         XCTAssertEqual(snapshotScreenshotFiles(in: "/nonexistent/hotshot-test-dir"), [])
+        XCTAssertThrowsError(try listScreenshotFiles(in: "/nonexistent/hotshot-test-dir"))
     }
 
     func testFindMostRecentScreenshotReturnsNilForMissingOrEmptyDirectory() throws {

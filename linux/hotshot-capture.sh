@@ -442,6 +442,18 @@ case "$CLI" in
 esac
 
 # --- 4. typed injection ------------------------------------------------------
+# ydotool >= 1.0.4 escape-processes typed command-line strings by default and
+# drops BOTH the backslash and the character after it for every escape it does
+# not know (only \n, \t, \x.. and \\ survive), so the shell-escaped path typed
+# for plain-path CLIs loses its "\<special>" pairs and the CLI receives a path
+# that does not exist (#466). `--escape=0` disables the processing, but older
+# releases do not take the option: v0.1.8 (boost::program_options) exits 2
+# without typing anything, v1.0.0-v1.0.3 only warn. Ask the installed
+# ydotool's own help, so the flag is passed only where it exists.
+ydotool_supports_escape_flag() { # success when the installed ydotool takes --escape=0
+    ydotool type --help 2>/dev/null | grep -q -- '--escape'
+}
+
 if [ "$DO_TYPE" = 1 ]; then
     # Parity with the macOS app's injection.ctrl_v: confirms an attempt was
     # made, so a following focus_lost / tool_missing / tool-failed warning is
@@ -474,7 +486,9 @@ if [ "$DO_TYPE" = 1 ]; then
             wtype -d 15 -- "$TEXT" ||
                 log_event WARN injection.wtype_failed
         elif have ydotool; then
-            ydotool type --key-delay 15 -- "$TEXT" ||
+            ydoargs=(type --key-delay 15)
+            ydotool_supports_escape_flag && ydoargs+=(--escape=0)
+            ydotool "${ydoargs[@]}" -- "$TEXT" ||
                 log_event WARN injection.ydotool_failed "is ydotoold running?"
         else
             log_event WARN injection.tool_missing "install 'wtype' (or 'ydotool') for typed injection; path=$(redact "$SHOT_PATH")"

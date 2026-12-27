@@ -388,6 +388,7 @@ final class HotshotCoreTests: XCTestCase {
 
     func testFindMostRecentScreenshotReturnsNilForMissingOrEmptyDirectory() throws {
         XCTAssertNil(findMostRecentScreenshot(in: "/nonexistent/hotshot-test-dir"))
+        XCTAssertThrowsError(try mostRecentScreenshotListing(in: "/nonexistent/hotshot-test-dir"))
         let dir = try makeDirectory()
         XCTAssertNil(findMostRecentScreenshot(in: dir.path))
         // A directory holding only non-screenshots is as good as empty.

@@ -73,7 +73,7 @@ public final class InjectionCoordinator {
     private let target: () -> Target?
     private let enrichClipboard: () -> String?
     private let hasClipboardImage: () -> Bool
-    private let mostRecentScreenshot: (String) -> String?
+    private let mostRecentScreenshot: (String) throws -> String?
     private let sendCtrlV: (_ bundleID: String, _ name: String?) -> InjectionResult
     private let injectPath: (_ path: String, _ bundleID: String) -> InjectionResult
     private let focusTerminal: (_ bundleID: String) -> Void
@@ -87,7 +87,8 @@ public final class InjectionCoordinator {
     ///     clipboard with trusted path text; nil when that failed
     ///     (`ClipboardWatcher.enrichWithSavedImage`).
     ///   - hasClipboardImage: whether the clipboard holds an image.
-    ///   - mostRecentScreenshot: newest screenshot in a directory, or nil.
+    ///   - mostRecentScreenshot: newest screenshot in a directory, or nil;
+    ///     throws when the directory cannot be listed.
     ///   - sendCtrlV / injectPath / focusTerminal: `TerminalInjector` calls.
     ///   - autoFocus: whether to focus the terminal after injecting.
     ///   - notify: post a "Hotshot" notification with the given body.
@@ -96,7 +97,7 @@ public final class InjectionCoordinator {
         target: @escaping () -> Target?,
         enrichClipboard: @escaping () -> String?,
         hasClipboardImage: @escaping () -> Bool,
-        mostRecentScreenshot: @escaping (String) -> String? = findMostRecentScreenshot(in:),
+        mostRecentScreenshot: @escaping (String) throws -> String? = mostRecentScreenshotListing(in:),
         sendCtrlV: @escaping (_ bundleID: String, _ name: String?) -> InjectionResult,
         injectPath: @escaping (_ path: String, _ bundleID: String) -> InjectionResult,
         focusTerminal: @escaping (_ bundleID: String) -> Void,
@@ -187,7 +188,16 @@ public final class InjectionCoordinator {
             return .noTarget
         }
 
-        guard let latest = mostRecentScreenshot(dir) else {
+        let found: String?
+        do {
+            found = try mostRecentScreenshot(dir)
+        } catch {
+            diagnostic(DiagnosticEvent.screenshotListFailed.rawValue, .error, dir)
+            notify("Could not list the screenshot folder \(dir)")
+            return .noScreenshot(dir: dir)
+        }
+
+        guard let latest = found else {
             notify("No screenshot files found in \(dir)")
             return .noScreenshot(dir: dir)
         }

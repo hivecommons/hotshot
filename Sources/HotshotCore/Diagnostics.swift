@@ -74,6 +74,8 @@ public enum DiagnosticEvent: String, CaseIterable {
     case pasteboardPNGConversionFailed = "pasteboard.png_conversion_failed"
 
     case screenshotInjectLast = "screenshot.inject_last"
+    /// "Inject last screenshot" could not list the screenshot folder.
+    case screenshotListFailed = "screenshot.list_failed"
     case screenshotNoTerminal = "screenshot.no_terminal"
 
     case watcherStarted = "watcher.started"

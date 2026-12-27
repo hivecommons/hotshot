@@ -77,7 +77,7 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             enrichClipboard: { [unowned self] in self.clipboardWatcher.enrichWithSavedImage() },
             hasClipboardImage: { [unowned self] in self.clipboardWatcher.hasImage() },
-            mostRecentScreenshot: { dir in findMostRecentScreenshot(in: dir) },
+            mostRecentScreenshot: { dir in try mostRecentScreenshotListing(in: dir) },
             sendCtrlV: { [unowned self] bid, name in
                 self.terminalInjector.sendCtrlV(terminalBundleID: bid, terminalName: name)
             },

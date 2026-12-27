@@ -46,8 +46,14 @@ public func macOSScreenshotLocation() -> String {
 }
 
 public func findMostRecentScreenshot(in dir: String) -> String? {
+    (try? mostRecentScreenshotListing(in: dir)) ?? nil
+}
+
+/// `findMostRecentScreenshot` for callers that must tell a folder that could
+/// not be listed apart from one with no screenshots in it.
+public func mostRecentScreenshotListing(in dir: String) throws -> String? {
     let fm = FileManager.default
-    guard let files = try? fm.contentsOfDirectory(atPath: dir) else { return nil }
+    let files = try fm.contentsOfDirectory(atPath: dir)
 
     var newest: String?
     var newestDate = Date.distantPast

@@ -167,6 +167,32 @@ final class InjectionCoordinatorTests: XCTestCase {
         XCTAssertTrue(events.isEmpty)
     }
 
+    func testInjectLastScreenshotReportsAnUnlistableDirectory() {
+        let coordinator = InjectionCoordinator(
+            target: { [terminal] in terminal },
+            enrichClipboard: { nil },
+            hasClipboardImage: { false },
+            mostRecentScreenshot: { _ in throw CocoaError(.fileReadNoPermission) },
+            sendCtrlV: { _, _ in .failed },
+            injectPath: { [weak self] path, bid in
+                self?.calls.append("injectPath:\(path):\(bid)")
+                return .injected
+            },
+            focusTerminal: { _ in },
+            autoFocus: { false },
+            notify: { [weak self] body in self?.notifications.append(body) },
+            diagnostic: { [weak self] event, severity, path in
+                self?.events.append((event, severity, path))
+            })
+
+        XCTAssertEqual(coordinator.injectLastScreenshot(dir: "/shots"), .noScreenshot(dir: "/shots"))
+        XCTAssertEqual(calls, [])
+        XCTAssertEqual(notifications, ["Could not list the screenshot folder /shots"])
+        XCTAssertEqual(events.map { $0.event }, ["screenshot.list_failed"])
+        XCTAssertEqual(events.first?.severity, .error)
+        XCTAssertEqual(events.first?.path, "/shots")
+    }
+
     func testInjectLastScreenshotInjectsLatestPath() {
         let coordinator = makeCoordinator(target: terminal)
 

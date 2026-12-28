@@ -4,7 +4,8 @@ name: Release
 # [Unreleased] in CHANGELOG.md into a new `## [X.Y.Z] - YYYY-MM-DD` section
 # (see CONTRIBUTING.md, "Releases"). scripts/release.sh cut tags that
 # section's commit, publishes the GitHub Release, and scripts/release.sh tap
-# opens the Homebrew formula bump PR on hivecommons/homebrew-hive. Both are
+# pushes the Homebrew formula bump branch to hivecommons/homebrew-hive, where
+# the tap's hotshot-bump.yml workflow opens the bump PR. Both are
 # idempotent, so the workflow also no-ops after any other CHANGELOG.md
 # merge; workflow_dispatch re-runs it on demand. When `cut` publishes a
 # release it outputs the tag, and the windows-msi job calls
@@ -51,7 +52,7 @@ jobs:
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Reads CHANGELOG.md only; tap writes use HOTSHOT_TAP_TOKEN, not this
+    # Reads CHANGELOG.md only; tap writes use the tap deploy key, not this
     # repository's GITHUB_TOKEN.
     permissions:
       contents: read
@@ -59,10 +60,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Open the Homebrew tap bump PR
         env:
-          # A token that can push branches and open PRs on
+          # The private half of a write deploy key on
           # hivecommons/homebrew-hive (the hotshot GITHUB_TOKEN cannot write
-          # cross-repo). Until the secret exists this step is a documented
-          # no-op and the tap's weekly check files its tracking issue.
+          # cross-repo). It pushes the bump branch; the tap's
+          # hotshot-bump.yml workflow opens the PR. HOMEBREW_TAP_TOKEN is
+          # the optional alternative: a token that can also open the PR.
+          # With neither secret this step is a documented no-op and the
+          # tap's weekly check files its tracking issue.
+          HOTSHOT_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           HOTSHOT_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: bash scripts/release.sh tap
 

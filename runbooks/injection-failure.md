@@ -94,9 +94,19 @@ These info-level events show how far capture and injection progressed; they do n
 
 ## 3. Verify recovery
 
+### macOS
+
 1. Take a fresh screenshot while the target terminal is focused.
 2. Confirm the matching `watcher.new_screenshot` (or `pasteboard.loaded`) event appears, with no error following it.
 3. Confirm the path or image appears in the terminal.
+
+### Linux and Windows
+
+The capture scripts have no watcher, so they never log the macOS events above. The capture log named in section 1 has no timestamps: rename it first (keep it for escalation), so every line in the new log belongs to this test.
+
+1. Focus the target terminal and press the capture hotkey.
+2. Confirm the new log has `terminal.cli_detected` followed by `injection.typed`, with no `hotshot:` line and no warning other than `cli.detection_unavailable`.
+3. Confirm the complete path appears in the terminal. `injection.typed` records the attempt, not the delivery.
 
 ## 4. Escalate
 

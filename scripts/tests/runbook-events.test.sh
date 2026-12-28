@@ -515,6 +515,16 @@ assert_contains "ahk missing: names the popup text" "MISSING fatal: hotshot-capt
 assert_contains "ahk missing: still reports the emitted event" "ok      app.launched" "$out"
 
 # ==============================================================================
+# 22. Recovery verification names events each platform actually emits
+
+RUNBOOK="$(cd "$(dirname "$GUARD")/.." && pwd)/runbooks/injection-failure.md"
+verify="$(sed -n '/^### Linux and Windows$/,/^## 4\. /p' "$RUNBOOK")"
+assert_contains "verify: Linux and Windows confirm CLI detection" '`terminal.cli_detected`' "$verify"
+assert_contains "verify: Linux and Windows confirm the typing attempt" '`injection.typed`' "$verify"
+assert_not_contains "verify: Linux and Windows are not told to wait for watcher events" 'watcher.new_screenshot' "$verify"
+assert_not_contains "verify: Linux and Windows are not told to wait for pasteboard events" 'pasteboard.loaded' "$verify"
+
+# ==============================================================================
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

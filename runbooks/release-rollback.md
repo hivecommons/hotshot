@@ -20,7 +20,7 @@ If the MSI job finishes before `cut` runs, it creates the Release with generated
 
 ## When a release cut but a channel is missing
 
-A published GitHub Release, and a green run, do not prove that every channel has the version. The MSI build and the Homebrew tap bump run as separate jobs after the release is published, and the tap job passes without doing anything while the `HOMEBREW_TAP_TOKEN` secret is unset. Check both, with `vX.Y.Z` as the release tag:
+A published GitHub Release, and a green run, do not prove that every channel has the version. The MSI build and the Homebrew tap bump run as separate jobs after the release is published, and the tap job passes without doing anything when neither the `HOMEBREW_TAP_DEPLOY_KEY` nor the `HOMEBREW_TAP_TOKEN` secret is set. Check both, with `vX.Y.Z` as the release tag:
 
 ```sh
 gh release view vX.Y.Z --repo hivecommons/hotshot --json assets --jq '.assets[].name'   # expect hotshot-X.Y.Z-x64.msi
@@ -28,7 +28,7 @@ gh api repos/hivecommons/homebrew-hive/contents/Formula/hotshot.rb -H 'Accept: a
 ```
 
 - No MSI (check again once the run has finished): build and attach it with `gh workflow run release-windows.yml --repo hivecommons/hotshot -f tag=vX.Y.Z`. Do not re-run all jobs of the Release run: `cut` finds the release already published, outputs no tag, and the MSI job is skipped.
-- Formula still on an older tag: look for an open bump PR on [hivecommons/homebrew-hive](https://github.com/hivecommons/homebrew-hive/pulls) and get it merged. If there is none, run `HOTSHOT_TAP_TOKEN=<token with write access to the tap> bash scripts/release.sh tap` from an up-to-date `main`. It bumps to the newest released section in `CHANGELOG.md`. Until the PR merges, `brew install` and `brew upgrade` still deliver the older version, including after a fix-forward release.
+- Formula still on an older tag: look for an open bump PR on [hivecommons/homebrew-hive](https://github.com/hivecommons/homebrew-hive/pulls) and get it merged. If there is none but the tap has a `hotshot-vX.Y.Z` branch, the release pushed the bump and the tap did not open its PR: check the tap's "hotshot bump PR" workflow run for that branch, or open the PR from the branch by hand. If there is no branch either, the tap job's log says why (a push refused with a permission error means the `hotshot release tap bump` deploy key was removed from the tap or the `HOMEBREW_TAP_DEPLOY_KEY` secret no longer matches it); then run `HOTSHOT_TAP_TOKEN=<token with write access to the tap> bash scripts/release.sh tap` from an up-to-date `main`. It bumps to the newest released section in `CHANGELOG.md`. Until the PR merges, `brew install` and `brew upgrade` still deliver the older version, including after a fix-forward release.
 
 ## Detect
 

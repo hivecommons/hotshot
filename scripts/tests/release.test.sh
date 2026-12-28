@@ -164,6 +164,8 @@ run_release() { # $1 = project dir; remaining args passed to release.sh
     (cd "$proj" && env -i HOME="$TMP" PATH="$STUBS:/usr/bin:/bin" \
         BASH_ENV="$BASHENV" \
         HOTSHOT_TAP_TOKEN="${HOTSHOT_TAP_TOKEN:-}" \
+        HOTSHOT_TAP_DEPLOY_KEY="${HOTSHOT_TAP_DEPLOY_KEY:-}" \
+        HOTSHOT_TAP_PUSH_REMOTE="${HOTSHOT_TAP_PUSH_REMOTE:-}" \
         HOTSHOT_TAP_REMOTE="${HOTSHOT_TAP_REMOTE:-}" \
         GITHUB_OUTPUT="${TEST_GITHUB_OUTPUT:-}" \
         CURL_FAIL="${CURL_FAIL:-0}" \
@@ -532,6 +534,32 @@ assert_contains "tap: formula url bumped on the branch" "refs/tags/v0.2.2.tar.gz
 assert_contains "tap: formula sha bumped on the branch" "cafebabe000000000000000000000000000000000000000000000000000000beef" "$bumped"
 assert_not_contains "tap: old sha replaced on the branch" "$OLD_SHA" "$bumped"
 assert_not_contains "tap: tap checked-out branch untouched" "v0.2.2" "$(git_in "$TAP" show HEAD:Formula/hotshot.rb)"
+
+assert_contains "tap: bump commit is signed off for the tap's DCO check" "Signed-off-by: " "$(git_in "$TAP" log -1 --format=%B refs/heads/hotshot-v0.2.2)"
+
+# ==============================================================================
+# tap: with only a deploy key the branch is pushed and the tap opens the PR
+# ==============================================================================
+TAPK="$TMP/tapk"
+make_tap "$TAPK" "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.2.1.tar.gz" "$OLD_SHA"
+: >"$LOG"
+out="$(HOTSHOT_TAP_TOKEN='' HOTSHOT_TAP_DEPLOY_KEY=fake-private-key HOTSHOT_TAP_REMOTE="$TAPK" HOTSHOT_TAP_PUSH_REMOTE="$TAPK" run_release "$PROJ" tap 2>&1)"
+rc=$?
+assert_eq "tap (deploy key): exit 0" "0" "$rc"
+assert_contains "tap (deploy key): reports the pushed branch" "pushed hotshot-v0.2.2 to hivecommons/homebrew-hive with the deploy key" "$out"
+assert_contains "tap (deploy key): says the tap opens the PR" "hotshot-bump.yml workflow opens the v0.2.2 bump PR" "$out"
+assert_not_contains "tap (deploy key): key never printed" "fake-private-key" "$out"
+if grep -q "^gh " "$LOG"; then check "tap (deploy key): no gh calls" 1; else check "tap (deploy key): no gh calls" 0; fi
+if git_in "$TAPK" rev-parse -q --verify refs/heads/hotshot-v0.2.2 >/dev/null; then check "tap (deploy key): bump branch pushed to the tap" 0; else check "tap (deploy key): bump branch pushed to the tap" 1; fi
+bumped="$(git_in "$TAPK" show refs/heads/hotshot-v0.2.2:Formula/hotshot.rb)"
+assert_contains "tap (deploy key): formula url bumped on the branch" "refs/tags/v0.2.2.tar.gz" "$bumped"
+assert_contains "tap (deploy key): formula sha bumped on the branch" "cafebabe000000000000000000000000000000000000000000000000000000beef" "$bumped"
+assert_eq "tap (deploy key): only the formula changes" "Formula/hotshot.rb" "$(git_in "$TAPK" diff --name-only HEAD refs/heads/hotshot-v0.2.2)"
+
+# A rerun replaces the branch instead of failing on the existing one.
+out="$(HOTSHOT_TAP_TOKEN='' HOTSHOT_TAP_DEPLOY_KEY=fake-private-key HOTSHOT_TAP_REMOTE="$TAPK" HOTSHOT_TAP_PUSH_REMOTE="$TAPK" run_release "$PROJ" tap 2>&1)"
+rc=$?
+assert_eq "tap (deploy key, rerun): exit 0" "0" "$rc"
 
 # ==============================================================================
 # tap: an already-open PR is not duplicated

@@ -21,17 +21,25 @@
 # open PR makes them succeed without changing anything, so re-running the
 # workflow after any CHANGELOG-touching merge is safe.
 #
-# `tap` needs HOTSHOT_TAP_TOKEN, a token that can push branches and open PRs
-# on the tap repository (the hotshot GITHUB_TOKEN cannot write cross-repo).
-# Without it the command skips with a notice, and the tap's weekly upstream
-# check files its tracking issue as before.
+# `tap` needs a credential for the tap repository (the hotshot GITHUB_TOKEN
+# cannot write cross-repo), one of:
+#   HOTSHOT_TAP_DEPLOY_KEY  the private half of a write deploy key on the tap.
+#        `tap` pushes the bump branch over SSH and stops there: a deploy key
+#        cannot call the API, so the tap's hotshot-bump.yml workflow opens
+#        the PR for the pushed branch. This is what release.yml uses.
+#   HOTSHOT_TAP_TOKEN       a token that can push branches and open PRs on
+#        the tap; `tap` then opens the PR itself. Wins when both are set.
+# Without either the command skips with a notice, and the tap's weekly
+# upstream check files its tracking issue as before.
 #
 # Environment overrides (set by .github/workflows/release.yml and by
 # scripts/tests/release.test.sh):
 #   HOTSHOT_REPO        repository for releases and PRs
 #   HOTSHOT_TAP_REPO    tap repository for the bump PR
 #   HOTSHOT_TAP_REMOTE  git remote to clone the tap from (tests use a path)
-#   HOTSHOT_TAP_TOKEN   token for tap writes; empty skips the tap command
+#   HOTSHOT_TAP_TOKEN   token for tap writes (see above)
+#   HOTSHOT_TAP_DEPLOY_KEY   private deploy key for tap pushes (see above)
+#   HOTSHOT_TAP_PUSH_REMOTE  where the deploy key pushes (tests use a path)
 #   HOTSHOT_GIT_NAME    tagger/committer identity for the automation
 #   HOTSHOT_GIT_EMAIL
 #   GITHUB_OUTPUT       when set (GitHub Actions), `cut` appends tag=vX.Y.Z
@@ -47,6 +55,11 @@ CHANGELOG="CHANGELOG.md"
 REPO="${HOTSHOT_REPO:-hivecommons/hotshot}"
 TAP_REPO="${HOTSHOT_TAP_REPO:-hivecommons/homebrew-hive}"
 TAP_REMOTE="${HOTSHOT_TAP_REMOTE:-https://github.com/${TAP_REPO}.git}"
+TAP_PUSH_REMOTE="${HOTSHOT_TAP_PUSH_REMOTE:-git@github.com:${TAP_REPO}.git}"
+# github.com's published Ed25519 host key
+# (https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints),
+# pinned so the deploy-key push never trusts a host key on first use.
+GITHUB_HOST_KEY="github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 TARBALL_URL_BASE="https://github.com/${REPO}/archive/refs/tags"
 GIT_NAME="${HOTSHOT_GIT_NAME:-github-actions[bot]}"
 GIT_EMAIL="${HOTSHOT_GIT_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
@@ -171,8 +184,8 @@ cmd_cut() {
 
 cmd_tap() {
     local version tag tarball sha formula branch open_prs
-    if [ -z "${HOTSHOT_TAP_TOKEN:-}" ]; then
-        echo "HOTSHOT_TAP_TOKEN is not set; skipping the Homebrew tap bump"
+    if [ -z "${HOTSHOT_TAP_TOKEN:-}" ] && [ -z "${HOTSHOT_TAP_DEPLOY_KEY:-}" ]; then
+        echo "neither HOTSHOT_TAP_DEPLOY_KEY nor HOTSHOT_TAP_TOKEN is set; skipping the Homebrew tap bump"
         echo "(the tap's weekly upstream check files its tracking issue as before)"
         return 0
     fi
@@ -207,7 +220,18 @@ cmd_tap() {
         exit 1
     }
     git -C "$WORK/tap" add Formula/hotshot.rb
-    git -C "$WORK/tap" -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" commit -q -m "hotshot $version" -m "Bump Formula/hotshot.rb to the $tag source tarball, released from the hotshot CHANGELOG."
+    git -C "$WORK/tap" -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" commit -q -s -m "hotshot $version" -m "Bump Formula/hotshot.rb to the $tag source tarball, released from the hotshot CHANGELOG."
+    if [ -z "${HOTSHOT_TAP_TOKEN:-}" ]; then
+        # Deploy key: the key goes to a 0600 file under $WORK (removed on
+        # exit), never into argv or the remote URL. The tap opens the PR.
+        (umask 077 && printf '%s\n' "$HOTSHOT_TAP_DEPLOY_KEY" >"$WORK/tap-key")
+        printf '%s\n' "$GITHUB_HOST_KEY" >"$WORK/known_hosts"
+        git -C "$WORK/tap" remote set-url --push origin "$TAP_PUSH_REMOTE"
+        GIT_SSH_COMMAND="ssh -i $WORK/tap-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$WORK/known_hosts" \
+            git -C "$WORK/tap" push -q --force-with-lease origin "$branch"
+        echo "pushed $branch to $TAP_REPO with the deploy key; the tap's hotshot-bump.yml workflow opens the $tag bump PR"
+        return 0
+    fi
     # Push with the tap token through a one-shot credential helper so the
     # token never appears in argv, the remote URL or the printed git output.
     # shellcheck disable=SC2016  # the token must expand in git's helper

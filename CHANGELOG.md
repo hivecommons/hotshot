@@ -4,6 +4,8 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-28
+
 ### Added
 
 - Release automation: the merge of a release-notes PR (entries moved from `[Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section) now tags `vX.Y.Z` at the commit that introduced the section, publishes the GitHub Release from the section text, builds and attaches the Windows MSI, and pushes the Homebrew tap formula bump branch with the `HOMEBREW_TAP_DEPLOY_KEY` deploy key, for which the tap opens the bump PR (#456), so tagged releases no longer lag behind `main` until someone notices (#405).
@@ -108,7 +110,9 @@ First tagged release. Full auto-generated notes are on the [GitHub Release](http
 - Hermetic Linux and Windows test suites and extracted `HotshotCore` helpers for shared macOS decision logic.
 - Runbooks for injection failures, release rollback and postmortems.
 
-[Unreleased]: https://github.com/hivecommons/hotshot/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/hivecommons/hotshot/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/hivecommons/hotshot/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/hivecommons/hotshot/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/hivecommons/hotshot/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/hivecommons/hotshot/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/hivecommons/hotshot/compare/v0.1.0...v0.2.0

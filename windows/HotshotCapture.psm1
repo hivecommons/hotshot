@@ -426,9 +426,14 @@ function Set-HotshotClipboardDataObject {
     try {
         & $SetDataObject $DataObject
     } catch {
-        $line = "hotshot: could not rewrite the clipboard: $_"
-        Write-Warning $line
-        Add-HotshotDiagnosticLog -Line $line
+        # The capture carries on (the path is still typed), so this WARN line
+        # is the only evidence the clipboard does not hold the screenshot. Like
+        # the save and reservation errors in hotshot-capture.ps1, only the
+        # exception type is logged unless HOTSHOT_VERBOSE_LOGGING=1 (#77, #477).
+        $rewriteError = $_.Exception.GetBaseException()
+        $detail = $rewriteError.GetType().Name
+        if (Get-HotshotVerboseLogging) { $detail = "${detail}: $($rewriteError.Message)" }
+        Write-HotshotDiagnostic -Severity WARN -Event 'clipboard.rewrite_failed' -Detail $detail
     }
 }
 

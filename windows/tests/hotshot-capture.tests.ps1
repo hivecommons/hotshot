@@ -759,12 +759,39 @@ Describe 'Set-HotshotClipboardDataObject' {
         $w | Should -BeNullOrEmpty
     }
 
-    It 'warns instead of failing when the clipboard cannot be rewritten' {
-        { Set-HotshotClipboardDataObject -DataObject 'DATA' -SetDataObject { throw 'clipboard busy' } -WarningVariable w -WarningAction SilentlyContinue
-            $script:Warnings = $w } | Should -Not -Throw
+    Context 'when the clipboard cannot be rewritten' {
+        BeforeEach {
+            $env:HOTSHOT_VERBOSE_LOGGING = $null
+            $env:HOTSHOT_LOG_FILE = Join-Path $TestDrive 'capture.log'
+            Remove-Item -LiteralPath $env:HOTSHOT_LOG_FILE -ErrorAction SilentlyContinue
+        }
 
-        $script:Warnings.Count | Should -Be 1
-        "$($script:Warnings[0])" | Should -Be 'hotshot: could not rewrite the clipboard: clipboard busy'
+        AfterEach {
+            $env:HOTSHOT_VERBOSE_LOGGING = $null
+            $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
+        }
+
+        It 'warns with the clipboard.rewrite_failed event and only the exception type' {
+            { Set-HotshotClipboardDataObject -DataObject 'DATA' -SetDataObject { throw [System.Runtime.InteropServices.ExternalException]::new('clipboard busy C:\Shots\secret.png') } -WarningVariable w -WarningAction SilentlyContinue
+                $script:Warnings = $w } | Should -Not -Throw
+
+            $script:Warnings.Count | Should -Be 1
+            "$($script:Warnings[0])" | Should -Be 'hotshot [WARN] clipboard.rewrite_failed: ExternalException'
+        }
+
+        It 'mirrors the warning to the local capture log' {
+            Set-HotshotClipboardDataObject -DataObject 'DATA' -SetDataObject { throw 'clipboard busy' } -WarningAction SilentlyContinue
+
+            Get-Content -LiteralPath $env:HOTSHOT_LOG_FILE -Raw |
+                Should -Match ([regex]::Escape('hotshot [WARN] clipboard.rewrite_failed: RuntimeException'))
+        }
+
+        It 'adds the exception message only with HOTSHOT_VERBOSE_LOGGING=1' {
+            $env:HOTSHOT_VERBOSE_LOGGING = '1'
+            Set-HotshotClipboardDataObject -DataObject 'DATA' -SetDataObject { throw 'clipboard busy' } -WarningVariable w -WarningAction SilentlyContinue
+
+            "$($w[0])" | Should -Be 'hotshot [WARN] clipboard.rewrite_failed: RuntimeException: clipboard busy'
+        }
     }
 }
 

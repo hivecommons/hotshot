@@ -4,6 +4,10 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: a failed clipboard rewrite after a capture now logs `WARN clipboard.rewrite_failed` with the exception type (the message only with `HOTSHOT_VERBOSE_LOGGING=1`), instead of a free-text `hotshot: could not rewrite the clipboard:` line with no severity or event name that filtering the capture log for `[WARN]` missed and that logged the raw exception text by default; `runbooks/injection-failure.md` documents it (#477).
+
 ## [0.3.1] - 2026-12-28
 
 ### Added

@@ -298,7 +298,7 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got.clipText | Should -Be 'C:\Shots\clip.png'
             $script:Got.clipHasImage | Should -BeTrue
             $script:Got.clipFiles | Should -Be 'C:\Shots\clip.png'
-            $script:Got.clipFailure | Should -Match 'could not rewrite the clipboard: boom'
+            $script:Got.clipFailure | Should -Be 'hotshot [WARN] clipboard.rewrite_failed: RuntimeException'
         }
 
         It 'mirrors diagnostics to the local log on Windows PowerShell 5 too (issue #414)' {

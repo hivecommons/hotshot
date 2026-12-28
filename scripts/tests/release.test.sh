@@ -561,6 +561,55 @@ out="$(HOTSHOT_TAP_TOKEN='' HOTSHOT_TAP_DEPLOY_KEY=fake-private-key HOTSHOT_TAP_
 rc=$?
 assert_eq "tap (deploy key, rerun): exit 0" "0" "$rc"
 
+# The push above went to a local path, so ssh never ran. Leave the push remote
+# at its default and stand in for ssh on PATH: the stub records what
+# release.sh handed it, then serves the push from a local tap.
+TAPS="$TMP/taps"
+make_tap "$TAPS" "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.2.1.tar.gz" "$OLD_SHA"
+cat >"$STUBS/ssh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >"$STATE/ssh-args"
+prev=""
+for a in "\$@"; do
+    case "\$prev \$a" in
+        "-i "*)
+            ls -l "\$a" | cut -c1-10 >"$STATE/ssh-key-mode"
+            cat "\$a" >"$STATE/ssh-key"
+            echo "\$a" >"$STATE/ssh-key-path"
+            ;;
+        "-o UserKnownHostsFile="*) cat "\${a#UserKnownHostsFile=}" >"$STATE/ssh-known-hosts" ;;
+    esac
+    prev="\$a"
+done
+exec git-receive-pack "$TAPS"
+EOF
+chmod +x "$STUBS/ssh"
+out="$(HOTSHOT_TAP_TOKEN='' HOTSHOT_TAP_DEPLOY_KEY=fake-private-key HOTSHOT_TAP_REMOTE="$TAPS" run_release "$PROJ" tap 2>&1)"
+rc=$?
+assert_eq "tap (ssh): exit 0" "0" "$rc"
+ssh_args="$(cat "$STATE/ssh-args")"
+assert_contains "tap (ssh): default push remote is the tap over SSH" "git@github.com" "$ssh_args"
+assert_contains "tap (ssh): pushes to the tap repository" "hivecommons/homebrew-hive.git" "$ssh_args"
+assert_contains "tap (ssh): host key checking is strict" "StrictHostKeyChecking=yes" "$ssh_args"
+assert_contains "tap (ssh): only the deploy key is offered" "IdentitiesOnly=yes" "$ssh_args"
+assert_not_contains "tap (ssh): key never in argv" "fake-private-key" "$ssh_args"
+assert_eq "tap (ssh): key file is private to the owner" "-rw-------" "$(cat "$STATE/ssh-key-mode")"
+assert_eq "tap (ssh): key file holds the deploy key" "fake-private-key" "$(cat "$STATE/ssh-key")"
+assert_eq "tap (ssh): only GitHub's published host key is trusted" \
+    "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" \
+    "$(cat "$STATE/ssh-known-hosts")"
+if [ -e "$(cat "$STATE/ssh-key-path")" ]; then check "tap (ssh): key file removed on exit" 1; else check "tap (ssh): key file removed on exit" 0; fi
+rm -f "$STUBS/ssh"
+
+# With both credentials set the token wins, so this run opens the PR itself.
+TAPB="$TMP/tapb"
+make_tap "$TAPB" "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.2.1.tar.gz" "$OLD_SHA"
+: >"$LOG"
+out="$(HOTSHOT_TAP_TOKEN=fake-token HOTSHOT_TAP_DEPLOY_KEY=fake-private-key HOTSHOT_TAP_REMOTE="$TAPB" HOTSHOT_TAP_PUSH_REMOTE="$TMP/nowhere" run_release "$PROJ" tap 2>&1)"
+rc=$?
+assert_eq "tap (both credentials): exit 0" "0" "$rc"
+assert_contains "tap (both credentials): the token opens the PR" "pr create --repo hivecommons/homebrew-hive" "$(cat "$LOG")"
+
 # ==============================================================================
 # tap: an already-open PR is not duplicated
 # ==============================================================================

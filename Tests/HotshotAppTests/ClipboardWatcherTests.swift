@@ -47,32 +47,10 @@ final class ClipboardWatcherTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Stand-in pasteboard whose `writeObjects` always fails, so the
-    /// `pasteboard.write_failed` branch can be reached without a real
-    /// pasteboard server fault. Every call the watcher makes is overridden, so
-    /// nothing reaches the unnamed base class.
-    private final class RejectingPasteboard: NSPasteboard {
-        var count = 0
-        var png: Data?
-
-        override var changeCount: Int { count }
-        override func clearContents() -> Int {
-            count += 1
-            return count
-        }
-        override func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool { false }
-        override func data(forType dataType: NSPasteboard.PasteboardType) -> Data? {
-            dataType == .png ? png : nil
-        }
-        override func string(forType dataType: NSPasteboard.PasteboardType) -> String? { nil }
-    }
-
-    private func makeWatcher(
-        directoryOverride: String? = nil, pasteboard custom: NSPasteboard? = nil
-    ) -> ClipboardWatcher {
+    private func makeWatcher(directoryOverride: String? = nil) -> ClipboardWatcher {
         let dir = directoryOverride ?? directory!
         return ClipboardWatcher(
-            pasteboard: custom ?? pasteboard,
+            pasteboard: pasteboard,
             screenshotDirectory: { dir },
             diagnostic: { [weak self] event, severity, path, detail in
                 self?.events.append(
@@ -243,12 +221,16 @@ final class ClipboardWatcherTests: XCTestCase {
         XCTAssertEqual(detected, [pasteboard.changeCount])
     }
 
+    /// The write seam stands in for a pasteboard server fault: a real
+    /// `NSPasteboard` cannot be stubbed by subclassing (AppKit refuses to
+    /// allocate Swift subclasses of it at runtime), so the failing writer is
+    /// injected through `writePasteboard`'s `write` collaborator instead.
     func testWritePasteboardReportsFailureWhenThePasteboardRejectsTheWrite() throws {
-        let rejecting = RejectingPasteboard()
-        let watcher = makeWatcher(pasteboard: rejecting)
+        let watcher = makeWatcher()
         let path = (directory as NSString).appendingPathComponent("rejected.png")
 
-        let written = watcher.writePasteboard(pngData: try imageData(.png), path: path)
+        let written = watcher.writePasteboard(
+            pngData: try imageData(.png), path: path, write: { _ in false })
 
         XCTAssertFalse(written)
         XCTAssertEqual(events.map { $0.event }, ["pasteboard.write_failed"])
@@ -258,24 +240,23 @@ final class ClipboardWatcherTests: XCTestCase {
     }
 
     func testWritePasteboardAdoptsChangeCountEvenWhenTheWriteIsRejected() throws {
-        let rejecting = RejectingPasteboard()
         var detected: [Int] = []
-        let watcher = makeWatcher(pasteboard: rejecting)
+        let watcher = makeWatcher()
         watcher.onImageDetected = { detected.append($0) }
 
         watcher.writePasteboard(
             pngData: try imageData(.png),
-            path: (directory as NSString).appendingPathComponent("rejected.png"))
+            path: (directory as NSString).appendingPathComponent("rejected.png"),
+            write: { _ in false })
         watcher.check()
 
         XCTAssertEqual(detected, [], "a rejected write must not make the watcher re-fire")
     }
 
     func testEnrichWithSavedImageReturnsNilWhenThePasteboardRejectsTheWrite() throws {
-        let rejecting = RejectingPasteboard()
-        rejecting.png = try imageData(.png)
+        setPasteboardData(try imageData(.png), forType: .png)
 
-        let result = makeWatcher(pasteboard: rejecting).enrichWithSavedImage()
+        let result = makeWatcher().enrichWithSavedImage(write: { _ in false })
 
         XCTAssertNil(result)
         XCTAssertEqual(events.map { $0.event }, ["pasteboard.write_failed"])
@@ -285,7 +266,7 @@ final class ClipboardWatcherTests: XCTestCase {
         let path = (directory as NSString).appendingPathComponent("shot.png")
         try imageData(.png).write(to: URL(fileURLWithPath: path))
 
-        makeWatcher(pasteboard: RejectingPasteboard()).loadPasteboard(withFile: path)
+        makeWatcher().loadPasteboard(withFile: path, write: { _ in false })
 
         XCTAssertEqual(events.map { $0.event }, ["pasteboard.write_failed"])
         XCTAssertEqual(events.first?.path, path)

@@ -82,8 +82,36 @@ public final class TerminalInjector {
         guard let script = NSAppleScript(source: source) else { return .unavailable }
         var error: NSDictionary?
         let result = script.executeAndReturnError(&error)
-        if let err = error { return .failure("\(err)") }
+        if let err = error { return .failure(appleScriptErrorDetail(err)) }
         return .success(result.stringValue)
+    }
+
+    /// Reduce an `NSAppleScript` error dictionary to a bounded detail for the
+    /// `applescript.error` line. The dictionary's standard keys
+    /// (`NSAppleScriptErrorMessage`, `NSAppleScriptErrorAppName`, …) name the
+    /// target application and can quote fragments of the generated script,
+    /// which would bypass the redaction every other detail goes through
+    /// (#77, #493); the raw dictionary is kept only under
+    /// `HOTSHOT_VERBOSE_LOGGING=1`, mirroring `ClipboardWatcher`'s
+    /// `clipboard.save_failed` handling. The error number keeps the detail
+    /// triageable: `-1743` is the Automation-permission denial the runbook
+    /// attributes most injection failures to, `-600` the target application
+    /// not running.
+    static func appleScriptErrorDetail(
+        _ error: NSDictionary, verbose: Bool = verboseDiagnosticsEnabled()
+    ) -> String {
+        if verbose { return "\(error)" }
+        guard let number = error["NSAppleScriptErrorNumber"] as? Int else {
+            return "no error number"
+        }
+        switch number {
+        case -1743:
+            return "number=-1743 (not authorized to send Apple events)"
+        case -600:
+            return "number=-600 (application not running)"
+        default:
+            return "number=\(number) (other)"
+        }
     }
 
     func runAppleScriptForResult(_ source: String) -> String? {

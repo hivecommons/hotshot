@@ -505,11 +505,46 @@ final class TerminalInjectorTests: XCTestCase {
     func testDefaultRunnerReportsARuntimeErrorAsFailure() {
         // `error` compiles and then fails at execution, so this is the
         // `executeAndReturnError` branch regardless of where the OS reports
-        // compile errors.
+        // compile errors. CI runs without `HOTSHOT_VERBOSE_LOGGING`, so the
+        // detail must be the bounded error number, not the raw dictionary
+        // that quotes the failing script (#493).
         guard case .failure(let detail) = TerminalInjector.appleScriptRunner("error \"boom\" number 7") else {
             return XCTFail("a runtime error must surface as .failure")
         }
-        XCTAssertTrue(detail.contains("boom"), detail)
+        XCTAssertTrue(detail.contains("number=7"), detail)
+        XCTAssertFalse(detail.contains("boom"), detail)
         XCTAssertNil(makeRealInjector().runAppleScriptForResult("error \"boom\" number 7"))
+    }
+
+    // MARK: - default runner: error-detail redaction (#493)
+
+    func testAppleScriptErrorDetailIsBoundedUnlessVerbose() {
+        // The standard NSAppleScript keys name the target application and
+        // quote the failing script; neither may reach a non-verbose line.
+        let dictionary: NSDictionary = [
+            "NSAppleScriptErrorNumber": -1743,
+            "NSAppleScriptErrorMessage": "can't get tty of window 1 of application \"Terminal\"",
+            "NSAppleScriptErrorAppName": "Terminal",
+        ]
+        let bounded = TerminalInjector.appleScriptErrorDetail(dictionary, verbose: false)
+        XCTAssertEqual(bounded, "number=-1743 (not authorized to send Apple events)")
+        XCTAssertFalse(bounded.contains("Terminal"), bounded)
+        XCTAssertFalse(bounded.contains("tty"), bounded)
+
+        let verbose = TerminalInjector.appleScriptErrorDetail(dictionary, verbose: true)
+        XCTAssertTrue(verbose.contains("Terminal"), verbose)
+        XCTAssertTrue(verbose.contains("NSAppleScriptErrorMessage"), verbose)
+    }
+
+    func testAppleScriptErrorDetailClassifiesAppNotRunningOtherAndMissingNumber() {
+        XCTAssertEqual(
+            TerminalInjector.appleScriptErrorDetail(["NSAppleScriptErrorNumber": -600], verbose: false),
+            "number=-600 (application not running)")
+        XCTAssertEqual(
+            TerminalInjector.appleScriptErrorDetail(["NSAppleScriptErrorNumber": 7], verbose: false),
+            "number=7 (other)")
+        XCTAssertEqual(
+            TerminalInjector.appleScriptErrorDetail([:], verbose: false),
+            "no error number")
     }
 }

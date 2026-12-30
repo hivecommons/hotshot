@@ -148,30 +148,42 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The gallery install of this pinned, immutable module is ~12s per run
+      # while the analysis itself takes under a second (#528); the cache
+      # restores the CurrentUser module directory in ~1s. The install below
+      # only runs on a cache miss, and keeps its #113 retry loop there.
+      - name: Cache PSScriptAnalyzer module
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/powershell/Modules
+          key: psscriptanalyzer-1.25.0-${{ runner.os }}
       - name: PSScriptAnalyzer
         shell: pwsh
         run: |
-          $attempt = 0
-          do {
-            $attempt++
-            try {
-              Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -Scope CurrentUser -ErrorAction Stop
-              break
-            } catch {
-              # PowerShellGet v2 intermittently reports "No match was found"
-              # for a published version; PSResourceGet queries the gallery
-              # through a different client, so try it before sleeping.
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer |
+                Where-Object { $_.Version -eq [version]'1.25.0' })) {
+            $attempt = 0
+            do {
+              $attempt++
               try {
-                Install-PSResource PSScriptAnalyzer -Version 1.25.0 -TrustRepository -Scope CurrentUser -Reinstall -ErrorAction Stop
+                Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -Scope CurrentUser -ErrorAction Stop
                 break
               } catch {
-                Write-Warning "Install-PSResource fallback failed: $($_.Exception.Message)"
+                # PowerShellGet v2 intermittently reports "No match was found"
+                # for a published version; PSResourceGet queries the gallery
+                # through a different client, so try it before sleeping.
+                try {
+                  Install-PSResource PSScriptAnalyzer -Version 1.25.0 -TrustRepository -Scope CurrentUser -Reinstall -ErrorAction Stop
+                  break
+                } catch {
+                  Write-Warning "Install-PSResource fallback failed: $($_.Exception.Message)"
+                }
+                if ($attempt -ge 3) { throw }
+                Write-Warning "Install-Module attempt $attempt failed: $($_.Exception.Message); retrying in $(10 * $attempt)s"
+                Start-Sleep -Seconds (10 * $attempt)
               }
-              if ($attempt -ge 3) { throw }
-              Write-Warning "Install-Module attempt $attempt failed: $($_.Exception.Message); retrying in $(10 * $attempt)s"
-              Start-Sleep -Seconds (10 * $attempt)
-            }
-          } while ($true)
+            } while ($true)
+          }
           $r = @(Invoke-ScriptAnalyzer -Path windows -Recurse -Severity Error) +
                @(Invoke-ScriptAnalyzer -Path packaging -Recurse -Severity Error)
           $r | Format-Table -AutoSize
@@ -183,30 +195,43 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same save as the PSScriptAnalyzer job, for the ~25s Pester gallery
+      # download this job pays on every run (#528). The user-scope module
+      # directory sits ahead of the in-box Windows PowerShell module paths in
+      # pwsh's PSModulePath, so the restored 6.2.0 is what Invoke-Pester
+      # resolves, exactly as the installed one is today.
+      - name: Cache Pester module
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Documents/PowerShell/Modules
+          key: pester-6.2.0-${{ runner.os }}
       - name: Run Pester tests
         shell: pwsh
         run: |
-          $attempt = 0
-          do {
-            $attempt++
-            try {
-              Install-Module Pester -RequiredVersion 6.2.0 -Force -Scope CurrentUser -ErrorAction Stop
-              break
-            } catch {
-              # PowerShellGet v2 intermittently reports "No match was found"
-              # for a published version; PSResourceGet queries the gallery
-              # through a different client, so try it before sleeping.
+          if (-not (Get-Module -ListAvailable -Name Pester |
+                Where-Object { $_.Version -eq [version]'6.2.0' })) {
+            $attempt = 0
+            do {
+              $attempt++
               try {
-                Install-PSResource Pester -Version 6.2.0 -TrustRepository -Scope CurrentUser -Reinstall -ErrorAction Stop
+                Install-Module Pester -RequiredVersion 6.2.0 -Force -Scope CurrentUser -ErrorAction Stop
                 break
               } catch {
-                Write-Warning "Install-PSResource fallback failed: $($_.Exception.Message)"
+                # PowerShellGet v2 intermittently reports "No match was found"
+                # for a published version; PSResourceGet queries the gallery
+                # through a different client, so try it before sleeping.
+                try {
+                  Install-PSResource Pester -Version 6.2.0 -TrustRepository -Scope CurrentUser -Reinstall -ErrorAction Stop
+                  break
+                } catch {
+                  Write-Warning "Install-PSResource fallback failed: $($_.Exception.Message)"
+                }
+                if ($attempt -ge 3) { throw }
+                Write-Warning "Install-Module attempt $attempt failed: $($_.Exception.Message); retrying in $(10 * $attempt)s"
+                Start-Sleep -Seconds (10 * $attempt)
               }
-              if ($attempt -ge 3) { throw }
-              Write-Warning "Install-Module attempt $attempt failed: $($_.Exception.Message); retrying in $(10 * $attempt)s"
-              Start-Sleep -Seconds (10 * $attempt)
-            }
-          } while ($true)
+            } while ($true)
+          }
           $cfg = New-PesterConfiguration
           $cfg.Run.Path = 'windows/tests'
           $cfg.Run.Exit = $true

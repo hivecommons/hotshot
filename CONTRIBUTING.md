@@ -92,7 +92,7 @@ Both steps are idempotent, so the workflow also runs after any other merge that 
 
 ## Coding guidelines
 
-- Preserve README behavior parity across macOS, Linux, and Windows when changing path injection or CLI detection; CLI names and the multi-CLI tie-break live in `contract/ai-cli-targets.json` with golden fixtures in `contract/ai-cli-fixtures.json`, and the typing/refusal rules are pinned in `contract/typed-text-fixtures.json` — all three fixtures files are replayed by every platform's test suite (edit the spec and fixtures first).
+- Preserve README behavior parity across macOS, Linux, and Windows when changing path injection or CLI detection; CLI names and the multi-CLI tie-break live in `contract/ai-cli-targets.json` with golden fixtures in `contract/ai-cli-fixtures.json`, and the typing/refusal rules are pinned in `contract/typed-text-fixtures.json` — all three fixtures files are replayed by every platform's test suite, and each suite also asserts its classifier recognises exactly the contract's `kinds` names, so a CLI name added to one platform's classifier without a contract edit fails that platform's CI (edit the spec and fixtures first).
 - Keep scripts dependency-light and fail with actionable messages when optional runtime tools are missing.
 - Quote paths and escape text before handing it to shells, AppleScript, PowerShell, or terminal automation.
 - Prefer small, focused PRs. Include tests when changing testable script logic.

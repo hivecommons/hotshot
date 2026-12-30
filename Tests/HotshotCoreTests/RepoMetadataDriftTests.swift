@@ -145,6 +145,33 @@ final class RepoMetadataDriftTests: XCTestCase {
         XCTAssertTrue(cliField.contains("other / none"), "the dropdown needs an escape hatch for unrecognised CLIs")
     }
 
+    /// `contract/ai-cli-targets.json` declares itself normative for the
+    /// executable names every platform's classifier recognises, but the
+    /// fixture replay only checks one direction: a contract name missing
+    /// from `classifyCommands` fails the replay, while a name added to
+    /// `classifyCommands` without a contract edit fails nothing — the Linux
+    /// and Windows classifiers keep returning `unknown` for that executable,
+    /// the exact cross-platform divergence the contract exists to prevent.
+    /// This test pins the reverse direction: the names the classifier
+    /// compares must be exactly the contract's `kinds[].names[]`.
+    func testClassifierNamesMatchTheContractKinds() throws {
+        struct ContractTargets: Decodable {
+            struct Kind: Decodable { let names: [String] }
+            let kinds: [String: Kind]
+        }
+        let contract = try JSONDecoder().decode(
+            ContractTargets.self,
+            from: Data(contentsOf: packageRoot.appendingPathComponent("contract/ai-cli-targets.json")))
+        let contractNames = Set(contract.kinds.values.flatMap(\.names))
+        XCTAssertFalse(contractNames.isEmpty, "contract/ai-cli-targets.json declares no kinds names")
+
+        let source = try repoText(Self.classificationSource)
+        let classifiedNames = Set(try captures("name == \"([a-z0-9-]+)\"", in: source))
+        XCTAssertEqual(
+            classifiedNames, contractNames,
+            "classifyCommands and contract/ai-cli-targets.json disagree: a CLI name added to the classifier must be added to the contract's kinds and the fixtures first, and a contract name must not be dropped from the classifier")
+    }
+
     func testTargetRequestFormDescribesTheInjectionFormats() throws {
         let form = try repoText(Self.targetRequestForm)
         XCTAssertTrue(form.contains("Claude Code gets `[path] `"), "target_request.yml must say Claude gets the bracketed form")

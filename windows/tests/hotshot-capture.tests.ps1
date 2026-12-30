@@ -44,6 +44,30 @@ Describe 'Get-TargetCli' {
         }
     }
 
+    It 'recognises exactly the contract kinds names (no implementation-only names)' {
+        # The reverse direction of the fixture replay above: a contract name
+        # missing from Get-TargetCli fails the replay, but a name added to
+        # Get-TargetCli without a contract edit classifies on Windows and
+        # nowhere else — no fixture catches it, because the fixtures only
+        # carry contract names. The names compared against $nameLeaf/$leaf
+        # must be exactly contract/ai-cli-targets.json's kinds[].names[].
+        $module = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'HotshotCapture.psm1')
+        $implNames = @(
+            $module -split "`n" |
+                Where-Object { $_ -match '\$(nameLeaf|leaf) -(eq|in)' } |
+                ForEach-Object { [regex]::Matches($_, "'([a-z0-9-]+)'") } |
+                ForEach-Object { $_.Groups[1].Value } |
+                Sort-Object -Unique
+        )
+        $contract = Get-Content -Raw (Join-Path $PSScriptRoot '..' '..' 'contract' 'ai-cli-targets.json') | ConvertFrom-Json
+        $contractNames = @(
+            $contract.kinds.PSObject.Properties.Value |
+                ForEach-Object { $_.names } |
+                Sort-Object -Unique
+        )
+        $implNames | Should -Be $contractNames -Because 'a name added to Get-TargetCli must be added to contract/ai-cli-targets.json (and the fixtures) first'
+    }
+
     It 'returns unknown without a root process id' {
         Get-TargetCli 0 | Should -Be 'unknown'
     }

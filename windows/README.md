@@ -115,9 +115,13 @@ Diagnostics are written to `stderr` as stable event names and severities and
 normally omit the screenshot directory, filenames, and other local values —
 matching the macOS app. Every run also logs two INFO events —
 `terminal.cli_detected` (the detected CLI, so the chosen path format leaves a
-greppable line) and `injection.typed` (a typed injection was attempted),
-matching the macOS app's informational events. Because the Start Menu
-shortcut and the AutoHotkey binding launch the script with a hidden window
+greppable line) and `injection.typed` (a typed injection was attempted).
+`terminal.cli_detected` is the one informational event the macOS app also
+emits; `injection.typed` is the Linux and Windows attempt event and has no
+macOS counterpart — the macOS app logs `injection.iterm2` for iTerm2 typing,
+`injection.ctrl_v` for the Ctrl-V paste, and no attempt event when typing
+into any other terminal. Because the Start Menu shortcut and the AutoHotkey
+binding launch the script with a hidden window
 (its `stderr` is unreachable), every diagnostic and fatal line is also
 mirrored to a size-capped per-user log at
 `%LOCALAPPDATA%\Hotshot\capture.log` (override the location with

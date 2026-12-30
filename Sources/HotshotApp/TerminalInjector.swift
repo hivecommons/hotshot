@@ -89,7 +89,7 @@ public final class TerminalInjector {
             // diagnostics were requested, like ClipboardWatcher's write errors.
             return .failure(
                 appleScriptErrorDetail(
-                    number: err[NSAppleScriptErrorNumber] as? Int,
+                    number: err[NSAppleScript.errorNumber] as? Int,
                     verbose: verboseDiagnosticsEnabled(),
                     fullDetail: "\(err)"))
         }

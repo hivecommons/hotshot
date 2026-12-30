@@ -25,6 +25,25 @@ Describe 'Get-TargetCli' {
         }
     }
 
+    It 'matches the shared contract fixtures' {
+        $fixtures = Get-Content -Raw (Join-Path $PSScriptRoot '..' '..' 'contract' 'ai-cli-fixtures.json') | ConvertFrom-Json
+        $fixtures.cases.Count | Should -BeGreaterThan 0
+        foreach ($case in $fixtures.cases) {
+            # Each leaf becomes a sibling process under the terminal (pid 100).
+            $script:FixtureLeaves = @($case.leaves)
+            Mock Get-CimInstance -ModuleName HotshotCapture {
+                $procs = @([pscustomobject]@{ ProcessId = 100; ParentProcessId = 0; Name = 'WindowsTerminal.exe'; CommandLine = 'wt.exe' })
+                $n = 200
+                foreach ($leaf in $script:FixtureLeaves) {
+                    $procs += [pscustomobject]@{ ProcessId = $n; ParentProcessId = 100; Name = 'node.exe'; CommandLine = $leaf }
+                    $n++
+                }
+                $procs
+            }
+            (Get-TargetCli 100) | Should -Be $case.expect -Because $case.name
+        }
+    }
+
     It 'returns unknown without a root process id' {
         Get-TargetCli 0 | Should -Be 'unknown'
     }
@@ -32,6 +51,18 @@ Describe 'Get-TargetCli' {
     It 'detects claude by process name' {
         $script:ChildName = 'claude.exe'
         $script:ChildCommandLine = 'claude'
+        $script:GrandchildName = 'pwsh.exe'
+        $script:GrandchildCommandLine = 'pwsh'
+
+        Get-TargetCli 100 | Should -Be 'claude'
+    }
+
+    It 'detects claude-code by process name alone' {
+        # The contract matches process names with the same leaf rule as argv
+        # tokens, so the claude-code.exe spelling must classify without any
+        # help from the command line (here: none is even reported).
+        $script:ChildName = 'claude-code.exe'
+        $script:ChildCommandLine = $null
         $script:GrandchildName = 'pwsh.exe'
         $script:GrandchildCommandLine = 'pwsh'
 

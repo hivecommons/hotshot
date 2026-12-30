@@ -62,6 +62,7 @@ body:
       label: AI CLI running in the terminal
       options:
         - Claude Code (claude)
+        - Claude Code launched as claude-code (claude-code)
         - GitHub Copilot CLI (copilot)
         - aider
         - OpenCode (opencode)

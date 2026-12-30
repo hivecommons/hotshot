@@ -21,7 +21,12 @@ coding assistant running in your terminal; install and sign in to it first.
 <summary>Advanced reference: cross-platform clipboard and process-detection contract</summary>
 
 All platforms honor the same contract (tty means terminal session; process-tree
-checks look for the CLI running inside that terminal):
+checks look for the CLI running inside that terminal). The normative statement
+lives in [`contract/ai-cli-targets.json`](contract/ai-cli-targets.json) —
+recognized names, the typed-text form per CLI kind, and the multi-CLI
+tie-break — with golden process-tree fixtures in
+[`contract/ai-cli-fixtures.json`](contract/ai-cli-fixtures.json) that the
+Swift, Linux and Pester suites all replay; this table is only a summary of it.
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
@@ -30,7 +35,7 @@ checks look for the CLI running inside that terminal):
 | Clipboard: plain-text path | ✅ | with CopyQ (single-owner clipboard otherwise) | ✅ |
 | Clipboard: file URL / drop list | ✅ file URL | with CopyQ | ✅ file drop list |
 | CLI detection (focused terminal's processes) | `ps -t <tty>` | `/proc` descendants | Win32_Process tree |
-| Claude Code → typed `[path] ` | ✅ | ✅ | ✅ |
+| Claude Code (`claude`, `claude-code`) → typed `[path] ` | ✅ | ✅ | ✅ |
 | Copilot CLI / aider / OpenCode → bare escaped path | ✅ backslash-escaped | ✅ backslash-escaped | double-quoted if it contains spaces or shell metacharacters; refused if it contains `"`, `$` or `` ` `` |
 | Gemini CLI → `@` + escaped path | ✅ backslash-escaped | ✅ backslash-escaped | `@"path"` (always double-quoted, no escaping); refused if it contains `"` |
 | Unknown CLI → bracketed default | ✅ | ✅ | ✅ |

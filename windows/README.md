@@ -23,14 +23,14 @@ built-in Snipping Tool overlay, and hotshot:
 
 | CLI in focused terminal | Typed injection |
 |---|---|
-| Claude Code (`claude`) | `[C:\path\to\shot.png] ` (bracketed) |
+| Claude Code (`claude`, `claude-code`) | `[C:\path\to\shot.png] ` (bracketed) |
 | GitHub Copilot CLI / aider / OpenCode | bare path (double-quoted if it contains spaces or shell metacharacters; refused if it contains `"`, `$` or `` ` ``) + space |
 | Gemini CLI (`gemini`) | `@"C:\path\to\shot.png" ` (`@` plus the always double-quoted raw path; refused if it contains `"`) |
 | unknown | bracketed (historical default) |
 
 Two or more of claude / copilot / aider / opencode / gemini in the same terminal process tree (e.g. gnome-terminal / kitty / Windows Terminal tabs) -> bare path, because the focused tab cannot be told apart and every supported CLI accepts the escaped path.
 
-This is the same clipboard/typing contract as the macOS app.
+This is the same clipboard/typing contract as the macOS app, stated normatively in [`contract/ai-cli-targets.json`](../contract/ai-cli-targets.json).
 
 </details>
 

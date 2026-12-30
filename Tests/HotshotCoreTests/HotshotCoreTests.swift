@@ -61,6 +61,7 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/claude"]), .claude)
         XCTAssertEqual(classifyCommands(["python /usr/local/bin/copilot"]), .plainPath)
         XCTAssertEqual(classifyCommands(["env gemini"]), .atPath)
+        XCTAssertEqual(classifyCommands(["env claude-code"]), .claude)
         // Chained interpreters keep handing the position to the next token.
         XCTAssertEqual(classifyCommands(["env node /opt/bin/gemini"]), .atPath)
         // A flag or env assignment between the interpreter and the command
@@ -90,6 +91,27 @@ final class HotshotCoreTests: XCTestCase {
         // A wrapper that is not a known interpreter never opens a command
         // position; the caller falls back to the historical default.
         XCTAssertNil(classifyCommands(["sudo /opt/bin/claude"]))
+    }
+
+    /// Replays the shared golden fixtures every platform's suite loads.
+    func testClassifyCommandsMatchesSharedContractFixtures() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("contract/ai-cli-fixtures.json")
+        struct Case: Decodable { let name: String; let leaves: [String]; let expect: String }
+        struct Fixtures: Decodable { let cases: [Case] }
+        let fixtures = try JSONDecoder().decode(Fixtures.self, from: Data(contentsOf: url))
+        XCTAssertFalse(fixtures.cases.isEmpty)
+        for c in fixtures.cases {
+            let got: String
+            switch classifyCommands(c.leaves) {
+            case .claude: got = "claude"
+            case .plainPath: got = "plain"
+            case .atPath: got = "gemini"
+            case nil: got = "unknown"
+            }
+            XCTAssertEqual(got, c.expect, c.name)
+        }
     }
 
     func testClassifyCommandsMatchesWholeTokenNamesOnly() {

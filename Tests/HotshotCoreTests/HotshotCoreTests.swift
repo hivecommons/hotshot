@@ -600,6 +600,37 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(typedScreenshotText(path: "/Users/me/My Shot.png", targetCLI: .atPath), "@/Users/me/My\\ Shot.png ")
     }
 
+    /// Replays the shared typing/refusal fixtures every platform's suite
+    /// loads (contract/typed-text-fixtures.json): the same path and CLI kind
+    /// must type the same text, or refuse, as the Linux (typed_text) and
+    /// Windows (Get-HotshotTypedText) implementations. The "unknown" kind
+    /// maps to the bracketed claude form, the fallback every caller uses
+    /// when the focused CLI cannot be determined (the contract's `noMatch`).
+    func testTypedScreenshotTextMatchesSharedContractFixtures() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("contract/typed-text-fixtures.json")
+        struct Case: Decodable {
+            let name: String
+            let path: String
+            let cli: String
+            struct Expect: Decodable { let macos: String?; let linux: String?; let windows: String? }
+            let expect: Expect
+        }
+        struct Fixtures: Decodable { let cases: [Case] }
+        let fixtures = try JSONDecoder().decode(Fixtures.self, from: Data(contentsOf: url))
+        XCTAssertFalse(fixtures.cases.isEmpty)
+        for c in fixtures.cases {
+            let target: TargetCLI
+            switch c.cli {
+            case "plain": target = .plainPath
+            case "gemini": target = .atPath
+            default: target = .claude
+            }
+            XCTAssertEqual(typedScreenshotText(path: c.path, targetCLI: target), c.expect.macos, c.name)
+        }
+    }
+
     func testTypedScreenshotTextRejectsControlCharacters() {
         XCTAssertNil(typedScreenshotText(path: "/Users/me/bad\nname.png", targetCLI: .plainPath))
         XCTAssertNil(typedScreenshotText(path: "/Users/me/bad\nname.png", targetCLI: .atPath))

@@ -8,6 +8,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 - Guard: `scripts/runbook-events.sh` now also checks runbook table rows whose first cell is marked `Log line` — free-form log text neither event-named nor fatal — and requires the quoted text to appear in `Sources/`, `linux/` or `windows/`, so a rename cannot leave a runbook row that matches no line any build writes (#489).
 - `contract/ai-cli-targets.json` states the cross-platform CLI-detection contract (recognized names, typed-text form per kind, multi-CLI tie-break) and `contract/ai-cli-fixtures.json` holds golden process-tree fixtures that the Swift, Linux and Pester suites all replay, so a platform that disagrees with the spec fails its own CI (#480).
+- Guard: `contract/typed-text-fixtures.json` pins the typing/refusal rules — which path may be typed for each CLI kind, how it is escaped or quoted, and which characters cause a refusal — as golden fixtures the Swift, Linux and Pester suites replay against `typedScreenshotText`, the Linux `typed_text` helper (extracted from the script's inline composition with no behavior change) and `Get-HotshotTypedText`, so a platform that drifts from the other two fails its own CI instead of all three suites passing against their own hardcoded cases; the contract's `typing` field now points at the fixture file (#508).
 
 ### Changed
 

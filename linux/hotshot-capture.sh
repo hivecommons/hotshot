@@ -428,23 +428,42 @@ has_shell_metachars() {
     return 1
 }
 
+# Parity with the macOS app (HotshotCore.typedScreenshotText) and the Windows
+# module (Get-HotshotTypedText): compose the text typed for the shot path for
+# the detected CLI kind, echoing nothing when the path must be refused —
+# control characters refuse every kind, and the bracketed form types the path
+# verbatim, so a shell metacharacter in it must not be injected. All three
+# platforms replay contract/typed-text-fixtures.json against their
+# implementation of these rules.
+typed_text() { # $1 = shot path, $2 = CLI kind; echoes the text, nothing when refused
+    if has_control_chars "$1"; then
+        return 1
+    fi
+    case "$2" in
+        plain) printf '%s ' "$(shell_escape "$1")" ;;
+        gemini) printf '@%s ' "$(shell_escape "$1")" ;;
+        *)
+            if has_shell_metachars "$1"; then
+                return 1
+            fi
+            printf '[%s] ' "$1" ;;
+    esac
+}
+
 # --- 3. injection safety checks (control chars before shell metachars) --------
 if [ "$DO_TYPE" = 1 ] && has_control_chars "$SHOT_PATH"; then
     log_event WARN injection.control_chars_refused "screenshot saved"
     DO_TYPE=0
 fi
 
-case "$CLI" in
-    plain) TEXT="$(shell_escape "$SHOT_PATH") " ;;
-    gemini) TEXT="@$(shell_escape "$SHOT_PATH") " ;;
-    *)
-        TEXT="[$SHOT_PATH] "
-        if [ "$DO_TYPE" = 1 ] && has_shell_metachars "$SHOT_PATH"; then
-            log_event WARN injection.shell_metachars_refused "screenshot saved and on the clipboard"
-            DO_TYPE=0
-        fi
-        ;;
-esac
+TEXT="$(typed_text "$SHOT_PATH" "$CLI")"
+if [ -z "$TEXT" ] && [ "$DO_TYPE" = 1 ]; then
+    # typed_text refused the path. A control-character refusal was logged
+    # above and already cleared DO_TYPE, so reaching here with typing still
+    # enabled is the bracketed form's shell-metacharacter refusal.
+    log_event WARN injection.shell_metachars_refused "screenshot saved and on the clipboard"
+    DO_TYPE=0
+fi
 
 # --- 4. typed injection ------------------------------------------------------
 # ydotool >= 1.0.4 escape-processes typed command-line strings by default and

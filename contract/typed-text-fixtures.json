@@ -1,0 +1,240 @@
+{
+  "version": 1,
+  "description": "Cross-platform typing/refusal fixtures. Each case gives a path and a CLI kind; expect holds the typed text for each platform, or null where that platform refuses to type the path at all (macOS Sources/HotshotCore/Escaping.swift typedScreenshotText, Linux linux/hotshot-capture.sh typed_text, Windows windows/HotshotCapture.psm1 Get-HotshotTypedText). The rules themselves are stated by the typing field of ai-cli-targets.json; these cases pin them so a platform that drifts from the other two fails its own CI. The unknown kind is the fallback when detection finds no CLI and takes the bracketed claude form on every platform. macOS and Linux backslash-escape the same special set, so their expectations are always identical. NUL is not covered: bash strings cannot hold it.",
+  "cases": [
+    {
+      "name": "claude kind brackets a plain path",
+      "path": "/home/u/Shots/hotshot-1.png",
+      "cli": "claude",
+      "expect": { "macos": "[/home/u/Shots/hotshot-1.png] ", "linux": "[/home/u/Shots/hotshot-1.png] ", "windows": "[/home/u/Shots/hotshot-1.png] " }
+    },
+    {
+      "name": "unknown kind falls back to the bracketed form",
+      "path": "/home/u/Shots/hotshot-1.png",
+      "cli": "unknown",
+      "expect": { "macos": "[/home/u/Shots/hotshot-1.png] ", "linux": "[/home/u/Shots/hotshot-1.png] ", "windows": "[/home/u/Shots/hotshot-1.png] " }
+    },
+    {
+      "name": "plain kind types the bare path when nothing needs escaping",
+      "path": "/home/u/Shots/hotshot-1.png",
+      "cli": "plain",
+      "expect": { "macos": "/home/u/Shots/hotshot-1.png ", "linux": "/home/u/Shots/hotshot-1.png ", "windows": "/home/u/Shots/hotshot-1.png " }
+    },
+    {
+      "name": "gemini kind prefixes an at-sign (always quoted on Windows)",
+      "path": "/home/u/Shots/hotshot-1.png",
+      "cli": "gemini",
+      "expect": { "macos": "@/home/u/Shots/hotshot-1.png ", "linux": "@/home/u/Shots/hotshot-1.png ", "windows": "@\"/home/u/Shots/hotshot-1.png\" " }
+    },
+    {
+      "name": "space in path: claude kind brackets it verbatim",
+      "path": "/home/u/My Shots/hotshot 1.png",
+      "cli": "claude",
+      "expect": { "macos": "[/home/u/My Shots/hotshot 1.png] ", "linux": "[/home/u/My Shots/hotshot 1.png] ", "windows": "[/home/u/My Shots/hotshot 1.png] " }
+    },
+    {
+      "name": "space in path: plain kind backslash-escapes on macOS/Linux, double-quotes on Windows",
+      "path": "/home/u/My Shots/hotshot 1.png",
+      "cli": "plain",
+      "expect": { "macos": "/home/u/My\\ Shots/hotshot\\ 1.png ", "linux": "/home/u/My\\ Shots/hotshot\\ 1.png ", "windows": "\"/home/u/My Shots/hotshot 1.png\" " }
+    },
+    {
+      "name": "space in path: gemini kind escapes or quotes",
+      "path": "/home/u/My Shots/hotshot 1.png",
+      "cli": "gemini",
+      "expect": { "macos": "@/home/u/My\\ Shots/hotshot\\ 1.png ", "linux": "@/home/u/My\\ Shots/hotshot\\ 1.png ", "windows": "@\"/home/u/My Shots/hotshot 1.png\" " }
+    },
+    {
+      "name": "backslash in path: claude kind types it verbatim",
+      "path": "C:\\Users\\me\\Shots\\one.png",
+      "cli": "claude",
+      "expect": { "macos": "[C:\\Users\\me\\Shots\\one.png] ", "linux": "[C:\\Users\\me\\Shots\\one.png] ", "windows": "[C:\\Users\\me\\Shots\\one.png] " }
+    },
+    {
+      "name": "backslash in path: plain kind escapes it on macOS/Linux, keeps it bare on Windows",
+      "path": "C:\\Users\\me\\Shots\\one.png",
+      "cli": "plain",
+      "expect": { "macos": "C:\\\\Users\\\\me\\\\Shots\\\\one.png ", "linux": "C:\\\\Users\\\\me\\\\Shots\\\\one.png ", "windows": "C:\\Users\\me\\Shots\\one.png " }
+    },
+    {
+      "name": "backslash in path: gemini kind escapes or quotes",
+      "path": "C:\\Users\\me\\Shots\\one.png",
+      "cli": "gemini",
+      "expect": { "macos": "@C:\\\\Users\\\\me\\\\Shots\\\\one.png ", "linux": "@C:\\\\Users\\\\me\\\\Shots\\\\one.png ", "windows": "@\"C:\\Users\\me\\Shots\\one.png\" " }
+    },
+    {
+      "name": "full backslash-escape set: plain kind escapes every special on macOS/Linux, Windows double-quotes",
+      "path": "/tmp/a!#&'()*,;<>?[]^{}|b.png",
+      "cli": "plain",
+      "expect": { "macos": "/tmp/a\\!\\#\\&\\'\\(\\)\\*\\,\\;\\<\\>\\?\\[\\]\\^\\{\\}\\|b.png ", "linux": "/tmp/a\\!\\#\\&\\'\\(\\)\\*\\,\\;\\<\\>\\?\\[\\]\\^\\{\\}\\|b.png ", "windows": "\"/tmp/a!#&'()*,;<>?[]^{}|b.png\" " }
+    },
+    {
+      "name": "characters no platform escapes: plain kind stays bare on macOS/Linux, Windows quotes for %",
+      "path": "/tmp/a-b_c.d~e/f:g@h=i+j%k.png",
+      "cli": "plain",
+      "expect": { "macos": "/tmp/a-b_c.d~e/f:g@h=i+j%k.png ", "linux": "/tmp/a-b_c.d~e/f:g@h=i+j%k.png ", "windows": "\"/tmp/a-b_c.d~e/f:g@h=i+j%k.png\" " }
+    },
+    {
+      "name": "shell metacharacter $ refuses the claude form everywhere",
+      "path": "/tmp/a$b.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "shell metacharacter backtick refuses the claude form everywhere",
+      "path": "/tmp/a`b.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "shell metacharacter semicolon refuses the claude form everywhere",
+      "path": "/tmp/a;cmd;.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "shell metacharacter pipe refuses the claude form everywhere",
+      "path": "/tmp/a|b.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "shell metacharacter ampersand refuses the claude form everywhere",
+      "path": "/tmp/a&b.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "shell metacharacter less-than refuses the claude form everywhere",
+      "path": "/tmp/a<b.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "shell metacharacter greater-than refuses the claude form everywhere",
+      "path": "/tmp/a>b.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "history expansion ! refuses the claude form everywhere",
+      "path": "/tmp/!!.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "shell metacharacters refuse the unknown fallback form too",
+      "path": "/tmp/a;cmd;.png",
+      "cli": "unknown",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "metacharacter does not refuse the plain form: escaped on macOS/Linux, quoted on Windows",
+      "path": "/tmp/a;id.png",
+      "cli": "plain",
+      "expect": { "macos": "/tmp/a\\;id.png ", "linux": "/tmp/a\\;id.png ", "windows": "\"/tmp/a;id.png\" " }
+    },
+    {
+      "name": "metacharacter does not refuse the gemini form: escaped on macOS/Linux, quoted on Windows",
+      "path": "/tmp/a;id.png",
+      "cli": "gemini",
+      "expect": { "macos": "@/tmp/a\\;id.png ", "linux": "@/tmp/a\\;id.png ", "windows": "@\"/tmp/a;id.png\" " }
+    },
+    {
+      "name": "dollar refuses the Windows plain form (interpolated in double quotes), escaped on macOS/Linux",
+      "path": "/tmp/a$b.png",
+      "cli": "plain",
+      "expect": { "macos": "/tmp/a\\$b.png ", "linux": "/tmp/a\\$b.png ", "windows": null }
+    },
+    {
+      "name": "backtick refuses the Windows plain form, escaped on macOS/Linux",
+      "path": "/tmp/a`b.png",
+      "cli": "plain",
+      "expect": { "macos": "/tmp/a\\`b.png ", "linux": "/tmp/a\\`b.png ", "windows": null }
+    },
+    {
+      "name": "dollar is safe inside the Windows gemini quotes, escaped on macOS/Linux",
+      "path": "/tmp/a$b.png",
+      "cli": "gemini",
+      "expect": { "macos": "@/tmp/a\\$b.png ", "linux": "@/tmp/a\\$b.png ", "windows": "@\"/tmp/a$b.png\" " }
+    },
+    {
+      "name": "double quote is not a shell metacharacter: the claude form types it verbatim everywhere",
+      "path": "/tmp/a\"b.png",
+      "cli": "claude",
+      "expect": { "macos": "[/tmp/a\"b.png] ", "linux": "[/tmp/a\"b.png] ", "windows": "[/tmp/a\"b.png] " }
+    },
+    {
+      "name": "double quote is escaped by the macOS/Linux plain form, refused on Windows",
+      "path": "/tmp/a\"b.png",
+      "cli": "plain",
+      "expect": { "macos": "/tmp/a\\\"b.png ", "linux": "/tmp/a\\\"b.png ", "windows": null }
+    },
+    {
+      "name": "double quote is escaped by the macOS/Linux gemini form, refused on Windows",
+      "path": "/tmp/a\"b.png",
+      "cli": "gemini",
+      "expect": { "macos": "@/tmp/a\\\"b.png ", "linux": "@/tmp/a\\\"b.png ", "windows": null }
+    },
+    {
+      "name": "control character 0x01 refuses the claude form everywhere",
+      "path": "/tmp/a\u0001b.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "control character 0x01 refuses the plain form everywhere",
+      "path": "/tmp/a\u0001b.png",
+      "cli": "plain",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "control character 0x01 refuses the gemini form everywhere",
+      "path": "/tmp/a\u0001b.png",
+      "cli": "gemini",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "tab is a control character and refuses the gemini form before escaping everywhere",
+      "path": "/tmp/a\tb.png",
+      "cli": "gemini",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "carriage return refuses the plain form everywhere",
+      "path": "/tmp/a\rb.png",
+      "cli": "plain",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "newline refuses the plain form everywhere",
+      "path": "/tmp/a\nb.png",
+      "cli": "plain",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "DEL 0x7f refuses the claude form everywhere",
+      "path": "/tmp/a\u007fb.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "U+2028 line separator refuses the claude form everywhere",
+      "path": "/tmp/a\u2028b.png",
+      "cli": "claude",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "U+2029 paragraph separator refuses the unknown fallback form everywhere",
+      "path": "/tmp/a\u2029b.png",
+      "cli": "unknown",
+      "expect": { "macos": null, "linux": null, "windows": null }
+    },
+    {
+      "name": "non-ASCII passes through untouched by every platform's plain form",
+      "path": "/home/u/Bilder/Übernahme-1.png",
+      "cli": "plain",
+      "expect": { "macos": "/home/u/Bilder/Übernahme-1.png ", "linux": "/home/u/Bilder/Übernahme-1.png ", "windows": "/home/u/Bilder/Übernahme-1.png " }
+    }
+  ]
+}

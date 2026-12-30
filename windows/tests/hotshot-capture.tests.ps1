@@ -307,6 +307,24 @@ Describe 'Get-TargetCli' {
 }
 
 Describe 'Get-HotshotTypedText' {
+    It 'matches the shared typing/refusal fixtures' {
+        # contract/typed-text-fixtures.json pins the typing and refusal rules
+        # the macOS app (typedScreenshotText), the Linux script (typed_text)
+        # and this module each implement: the same path and CLI kind must
+        # type the same text, or refuse (return ''), on all three. A null
+        # expectation is a refusal.
+        $fixtures = Get-Content -Raw (Join-Path $PSScriptRoot '..' '..' 'contract' 'typed-text-fixtures.json') | ConvertFrom-Json
+        $fixtures.cases.Count | Should -BeGreaterThan 0
+        foreach ($case in $fixtures.cases) {
+            $actual = Get-HotshotTypedText -ShotPath $case.path -Cli $case.cli
+            if ($null -eq $case.expect.windows) {
+                $actual | Should -Be '' -Because $case.name
+            } else {
+                $actual | Should -Be $case.expect.windows -Because $case.name
+            }
+        }
+    }
+
     It 'brackets paths for claude and unknown CLI targets' {
         Get-HotshotTypedText -ShotPath 'C:\Shots\one.png' -Cli claude | Should -Be '[C:\Shots\one.png] '
         Get-HotshotTypedText -ShotPath 'C:\Shots\one.png' -Cli unknown | Should -Be '[C:\Shots\one.png] '

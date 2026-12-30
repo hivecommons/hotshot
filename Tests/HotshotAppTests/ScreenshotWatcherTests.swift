@@ -9,11 +9,18 @@ import XCTest
 /// snapshot/diff/candidate/newest pipeline and its bounded diagnostics are
 /// exercised without waiting on a real filesystem event; the "live watch"
 /// section at the end lets the real `DispatchSource` and debounce timer fire
-/// so the wiring between them is covered too.
+/// so the wiring between them is covered too. That section arms the watcher
+/// with `testDebounceSeconds` instead of the production 1.5s debounce (#529),
+/// so it costs milliseconds per test while still exercising the real timer.
 final class ScreenshotWatcherTests: XCTestCase {
     private var directory: String!
     private var events: [Event] = []
     private var verbose = false
+
+    /// Debounce the live-watch tests arm the watcher with. Small enough that
+    /// each `wait(for:)` returns in milliseconds, large enough that the burst
+    /// of filesystem events a test provokes still collapses into one check.
+    private static let testDebounceSeconds: TimeInterval = 0.05
 
     private struct Event {
         let event: String
@@ -54,7 +61,8 @@ final class ScreenshotWatcherTests: XCTestCase {
 
     private func makeWatcher(
         screenshotDirectory: @escaping () -> String,
-        visibilityDate: @escaping (String) -> Date? = fileVisibilityDate(atPath:)
+        visibilityDate: @escaping (String) -> Date? = fileVisibilityDate(atPath:),
+        debounceSeconds: TimeInterval = ScreenshotWatcherTests.testDebounceSeconds
     ) -> ScreenshotWatcher {
         return ScreenshotWatcher(
             screenshotDirectory: screenshotDirectory,
@@ -63,7 +71,8 @@ final class ScreenshotWatcherTests: XCTestCase {
                 self?.events.append(
                     Event(event: event, severity: severity, path: path, count: count))
             },
-            visibilityDate: visibilityDate)
+            visibilityDate: visibilityDate,
+            debounceSeconds: debounceSeconds)
     }
 
     @discardableResult
@@ -307,6 +316,18 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertNotNil(events.first { $0.event == "watcher.directory_change" })
     }
 
+    /// The app constructs the watcher without a debounce override, so the
+    /// default must stay the production constant: the injectable parameter
+    /// exists so tests can shorten the wait, not to change app behavior (#529).
+    func testDebounceDefaultsToTheProductionConstant() {
+        let watcher = ScreenshotWatcher(
+            screenshotDirectory: { self.directory },
+            verboseDiagnostics: { false },
+            diagnostic: { _, _, _, _ in })
+
+        XCTAssertEqual(watcher.debounceSeconds, WATCH_DEBOUNCE_SECONDS)
+    }
+
     // MARK: - Live watch (real DispatchSource + debounce timer)
 
     /// A file written into the watched directory must reach `onNewScreenshot`
@@ -327,7 +348,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         let fresh = try writeFile("Screenshot 2026-10-07 at 09.45.00.png")
         try writeFile("notes.txt")
 
-        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        wait(for: [fired], timeout: Self.testDebounceSeconds + 1)
 
         XCTAssertEqual(injected, [fresh])
         let newFiles = events.filter { $0.event == "watcher.new_files" }
@@ -352,7 +373,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         watcher.handleDirectoryChange()
         watcher.handleDirectoryChange()
 
-        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        wait(for: [fired], timeout: Self.testDebounceSeconds + 1)
         watcher.stop()
 
         XCTAssertEqual(injected, [fresh])
@@ -371,7 +392,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         watcher.handleDirectoryChange()
         watcher.stop()
 
-        wait(for: [notFired], timeout: WATCH_DEBOUNCE_SECONDS + 0.5)
+        wait(for: [notFired], timeout: Self.testDebounceSeconds + 0.5)
 
         XCTAssertNil(events.first { $0.event == "watcher.new_files" })
     }
@@ -403,7 +424,7 @@ final class ScreenshotWatcherTests: XCTestCase {
 
         let fresh = try writeFile("Screenshot 2026-10-13 at 12.00.00.png", in: newDir)
 
-        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        wait(for: [fired], timeout: Self.testDebounceSeconds + 1)
 
         XCTAssertEqual(injected, [fresh])
         XCTAssertEqual(
@@ -497,7 +518,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         try writeFile("Screenshot 2026-10-15 at 10.00.00.png", in: dirA)
         let fresh = try writeFile("Screenshot 2026-10-15 at 10.00.01.png", in: dirB)
 
-        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        wait(for: [fired], timeout: Self.testDebounceSeconds + 1)
 
         XCTAssertEqual(injected, [fresh], "only the new folder is watched")
     }
@@ -531,7 +552,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(events.filter { $0.event == "watcher.started" }.count, 2)
 
         let fresh = try writeFile("fresh.png")
-        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        wait(for: [fired], timeout: Self.testDebounceSeconds + 1)
         XCTAssertEqual(injected, [fresh], "the new baseline excludes existing files")
     }
 
@@ -553,7 +574,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         watcher.reconcileDirectory()
         try writeFile("old.png", in: renamed)
         let fresh = try writeFile("fresh.png")
-        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        wait(for: [fired], timeout: Self.testDebounceSeconds + 1)
         XCTAssertEqual(injected, [fresh])
         XCTAssertEqual(events.filter { $0.event == "watcher.started" }.count, 2)
     }
@@ -593,7 +614,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(events.filter { $0.event == "watcher.started" }.map(\.path), [dirA])
 
         let fresh = try writeFile("Screenshot 2026-10-15 at 10.00.02.png", in: dirA)
-        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        wait(for: [fired], timeout: Self.testDebounceSeconds + 1)
         XCTAssertEqual(injected, [fresh], "the old folder is still watched")
     }
 
@@ -640,7 +661,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(events.filter { $0.event == "watcher.started" }.map(\.path), [target])
 
         let fresh = try writeFile("Screenshot 2026-10-15 at 10.00.03.png", in: target)
-        wait(for: [fired], timeout: WATCH_DEBOUNCE_SECONDS + 5)
+        wait(for: [fired], timeout: Self.testDebounceSeconds + 1)
         XCTAssertEqual(injected, [fresh])
     }
 

@@ -120,7 +120,7 @@ public final class TerminalInjector {
             return parsePSOutput(out)
         } catch {
             // Without this the fallback reads as a real detection
-            // (`terminal.cli_detected: cli=claude`); Linux logs the same event.
+            // (`terminal.cli_detected: cli=unknown`); Linux logs the same event.
             diagnostic("cli.detection_unavailable", .warn, nil, nil, "\(error)")
             return []
         }
@@ -152,11 +152,12 @@ public final class TerminalInjector {
                     detail: "\(redacted(bid, verbose: verboseDiagnostics())); defaulting to bracketed format"))
         }
         let lookup: (String) -> [String] = ttyCommands ?? { self.commands(onTTY: $0) }
-        let cli = resolveTargetCLI(ttyPath: ttyPath, commandsForTTY: lookup)
+        let detected = detectTargetCLIOrNil(ttyPath: ttyPath, commandsForTTY: lookup)
+        let cli = detected ?? .claude
         NSLog(
             diagnosticLine(
                 event: DiagnosticEvent.terminalCLIDetected.rawValue,
-                detail: "cli=\(String(describing: cli)), \(redacted(bid, verbose: verboseDiagnostics()))"))
+                detail: "cli=\(cliDetectionLogName(detected)), \(redacted(bid, verbose: verboseDiagnostics()))"))
         return cli
     }
 

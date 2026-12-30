@@ -137,6 +137,20 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(injectionTarget(forBundleID: "unknown.bundle.id"), .generic)
     }
 
+    // MARK: - detectTargetCLIOrNil
+
+    func testDetectTargetCLIOrNilReportsNothingFound() {
+        XCTAssertNil(detectTargetCLIOrNil(ttyPath: nil) { _ in ["claude"] })
+        XCTAssertNil(detectTargetCLIOrNil(ttyPath: "/dev/ttys003") { _ in ["zsh"] })
+        XCTAssertEqual(detectTargetCLIOrNil(ttyPath: "/dev/ttys003") { _ in ["claude"] }, .claude)
+    }
+
+    func testCLIDetectionLogNameDistinguishesFallbackFromClaude() {
+        XCTAssertEqual(cliDetectionLogName(nil), "unknown")
+        XCTAssertEqual(cliDetectionLogName(.claude), "claude")
+        XCTAssertEqual(cliDetectionLogName(.atPath), "atPath")
+    }
+
     // MARK: - resolveTargetCLI
 
     func testResolveTargetCLIDefaultsToClaudeWhenTTYIsNil() {

@@ -35,26 +35,30 @@ public func injectionTarget(forBundleID bid: String) -> InjectionTarget {
     }
 }
 
-/// Classify the commands running on a tty. Claude wins ties since the
-/// bracketed form was hotshot's historical default. Gemini CLI's `@path` form
-/// is used only when it is the sole known CLI; next to a plain-path CLI the
-/// plain path wins. `ps -o command=` carries no
-/// argument boundaries, so a `claude <x>` directory inside an argument can
-/// still match here, unlike the Linux and Windows per-argument classifiers.
+/// Classify the commands running on a tty per `contract/ai-cli-targets.json`:
+/// a single CLI kind resolves to itself, but CLIs of two or more different
+/// kinds in one tree (a multi-tab terminal whose focused tab is unknown)
+/// resolve to the plain path, the one form every CLI accepts. `ps -o command=`
+/// carries no argument boundaries, so a `claude <x>` directory inside an
+/// argument can still match here, unlike the Linux and Windows per-argument
+/// classifiers.
 public func classifyCommands(_ commands: [String]) -> TargetCLI? {
+    var sawClaude = false
     var sawPlainPathCLI = false
     var sawGemini = false
     for cmd in commands {
         for token in cmd.split(separator: " ") {
             let name = (String(token) as NSString).lastPathComponent.lowercased()
-            if name == "claude" { return .claude }
+            if name == "claude" || name == "claude-code" { sawClaude = true }
             if name == "copilot" || name == "aider" || name == "opencode" {
                 sawPlainPathCLI = true
             }
             if name == "gemini" { sawGemini = true }
         }
     }
-    if sawPlainPathCLI { return .plainPath }
+    let kinds = [sawClaude, sawPlainPathCLI, sawGemini].filter { $0 }.count
+    if kinds > 1 || sawPlainPathCLI { return .plainPath }
+    if sawClaude { return .claude }
     return sawGemini ? .atPath : nil
 }
 

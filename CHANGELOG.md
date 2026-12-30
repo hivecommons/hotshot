@@ -4,6 +4,14 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- `contract/ai-cli-targets.json` states the cross-platform CLI-detection contract (recognized names, typed-text form per kind, multi-CLI tie-break) and `contract/ai-cli-fixtures.json` holds golden process-tree fixtures that the Swift, Linux and Pester suites all replay, so a platform that disagrees with the spec fails its own CI (#480).
+
+### Changed
+
+- macOS: a terminal running both `claude` and another known CLI now gets the plain path, as Linux and Windows already did, instead of the bracketed form; `claude-code` is recognized on macOS and Linux as it was on Windows (#480).
+
 ### Fixed
 
 - Windows: a failed clipboard rewrite after a capture now logs `WARN clipboard.rewrite_failed` with the exception type (the message only with `HOTSHOT_VERBOSE_LOGGING=1`), instead of a free-text `hotshot: could not rewrite the clipboard:` line with no severity or event name that filtering the capture log for `[WARN]` missed and that logged the raw exception text by default; `runbooks/injection-failure.md` documents it (#477).

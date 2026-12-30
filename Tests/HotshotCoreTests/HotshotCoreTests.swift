@@ -37,7 +37,7 @@ final class HotshotCoreTests: XCTestCase {
     }
 
     func testClassifyCommandsGeminiTieRules() {
-        XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/gemini", "/opt/homebrew/bin/claude"]), .claude)
+        XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/gemini", "/opt/homebrew/bin/claude"]), .plainPath)
         XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/gemini", "/usr/local/bin/copilot"]), .plainPath)
         XCTAssertEqual(classifyCommands(["/usr/local/bin/aider", "gemini"]), .plainPath)
         XCTAssertNil(classifyCommands(["vim gemini-notes.md", "/usr/local/bin/gemini2"]))
@@ -48,8 +48,29 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(cli, .atPath)
     }
 
-    func testClassifyCommandsPrefersClaudeWhenBothArePresent() {
-        XCTAssertEqual(classifyCommands(["/usr/local/bin/copilot", "/opt/homebrew/bin/claude"]), .claude)
+    func testClassifyCommandsPrefersPlainPathWhenBothArePresent() {
+        XCTAssertEqual(classifyCommands(["/usr/local/bin/copilot", "/opt/homebrew/bin/claude"]), .plainPath)
+    }
+
+    /// Replays the shared golden fixtures every platform's suite loads.
+    func testClassifyCommandsMatchesSharedContractFixtures() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("contract/ai-cli-fixtures.json")
+        struct Case: Decodable { let name: String; let leaves: [String]; let expect: String }
+        struct Fixtures: Decodable { let cases: [Case] }
+        let fixtures = try JSONDecoder().decode(Fixtures.self, from: Data(contentsOf: url))
+        XCTAssertFalse(fixtures.cases.isEmpty)
+        for c in fixtures.cases {
+            let got: String
+            switch classifyCommands(c.leaves) {
+            case .claude: got = "claude"
+            case .plainPath: got = "plain"
+            case .atPath: got = "gemini"
+            case nil: got = "unknown"
+            }
+            XCTAssertEqual(got, c.expect, c.name)
+        }
     }
 
     func testClassifyCommandsMatchesWholeTokenNamesOnly() {

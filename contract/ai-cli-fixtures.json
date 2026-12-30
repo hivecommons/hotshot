@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "cases": [
+    { "name": "claude alone", "leaves": ["claude"], "expect": "claude" },
+    { "name": "claude-code alias", "leaves": ["claude-code"], "expect": "claude" },
+    { "name": "claude and claude-code", "leaves": ["claude", "claude-code"], "expect": "claude" },
+    { "name": "copilot", "leaves": ["copilot"], "expect": "plain" },
+    { "name": "aider", "leaves": ["aider"], "expect": "plain" },
+    { "name": "opencode", "leaves": ["opencode"], "expect": "plain" },
+    { "name": "two plain CLIs", "leaves": ["copilot", "aider"], "expect": "plain" },
+    { "name": "gemini alone", "leaves": ["gemini"], "expect": "gemini" },
+    { "name": "claude + copilot -> plain", "leaves": ["claude", "copilot"], "expect": "plain" },
+    { "name": "claude + gemini -> plain", "leaves": ["gemini", "claude"], "expect": "plain" },
+    { "name": "gemini + opencode -> plain", "leaves": ["gemini", "opencode"], "expect": "plain" },
+    { "name": "substring lookalike", "leaves": ["claudette"], "expect": "unknown" },
+    { "name": "no CLI", "leaves": ["zsh", "vim"], "expect": "unknown" }
+  ]
+}

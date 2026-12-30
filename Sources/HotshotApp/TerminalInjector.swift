@@ -27,6 +27,19 @@ public enum ScriptOutcome: Equatable {
     case unavailable
 }
 
+/// Which script an AppleScript failure came from. Logged as `script=<label>` in
+/// the `applescript.error` / `applescript.unavailable` detail, because the
+/// injection, focus and notification scripts share those events (issue #518).
+/// A fixed label, never script text, so it needs no redaction.
+enum ScriptPurpose: String {
+    /// Types the path or sends Ctrl-V.
+    case injection
+    /// Activates the terminal after an injection attempt.
+    case focus
+    /// Posts a user notification.
+    case notify
+}
+
 /// Executes AppleScript source. The default runner wraps `NSAppleScript`;
 /// tests substitute a recorder.
 public typealias ScriptRunner = (_ source: String) -> ScriptOutcome
@@ -205,7 +218,7 @@ public final class TerminalInjector {
         if verboseDiagnostics() {
             diagnostic("injection.iterm2.script", .info, nil, script, nil)
         }
-        return runAppleScript(script) ? .injected : .failed
+        return runAppleScript(script, purpose: .injection) ? .injected : .failed
     }
 
     func injectViaGenericAppleScript(_ path: String, bundleID: String) -> InjectionResult {
@@ -229,7 +242,7 @@ public final class TerminalInjector {
                 body: "Terminal did not come to the front \u{2014} nothing typed; screenshot saved and on the clipboard")
             return .refused
         }
-        return report(outcome) ? .injected : .failed
+        return report(outcome, purpose: .injection) ? .injected : .failed
     }
 
     public func focusTerminal(bundleID: String) {
@@ -238,16 +251,17 @@ public final class TerminalInjector {
                 activate
             end tell
             """
-        runAppleScript(script)
+        runAppleScript(script, purpose: .focus)
     }
 
     @discardableResult
-    func runAppleScript(_ source: String) -> Bool {
-        report(scriptRunner(source))
+    func runAppleScript(_ source: String, purpose: ScriptPurpose) -> Bool {
+        report(scriptRunner(source), purpose: purpose)
     }
 
     /// Log a `ScriptOutcome` and map it onto the injector's success Bool.
-    private func report(_ outcome: ScriptOutcome) -> Bool {
+    /// Failures name the script they came from (`script=<purpose>`).
+    private func report(_ outcome: ScriptOutcome, purpose: ScriptPurpose) -> Bool {
         switch outcome {
         case .success(let value):
             if verboseDiagnostics() {
@@ -255,16 +269,16 @@ public final class TerminalInjector {
             }
             return true
         case .failure(let detail):
-            diagnostic("applescript.error", .error, nil, nil, detail)
+            diagnostic("applescript.error", .error, nil, nil, "\(detail), script=\(purpose.rawValue)")
             return false
         case .unavailable:
-            diagnostic("applescript.unavailable", .error, nil, nil, nil)
+            diagnostic("applescript.unavailable", .error, nil, nil, "script=\(purpose.rawValue)")
             return false
         }
     }
 
     public func showNotification(title: String, body: String) {
         guard notificationsEnabled() else { return }
-        runAppleScript(notificationScript(title: title, body: body))
+        runAppleScript(notificationScript(title: title, body: body), purpose: .notify)
     }
 }

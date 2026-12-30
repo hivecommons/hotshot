@@ -78,12 +78,12 @@ The formula lives in the [`hivecommons/homebrew-hive`](https://github.com/hiveco
 
 ### From source
 
-Releases are tagged with `v`-prefixed semantic versions; see the [latest release](https://github.com/hivecommons/hotshot/releases/latest) (first release: [v0.1.0](https://github.com/hivecommons/hotshot/releases/tag/v0.1.0)) and the [CHANGELOG](CHANGELOG.md). Check out a release tag to build that version:
+Releases are tagged with `v`-prefixed semantic versions; see the [latest release](https://github.com/hivecommons/hotshot/releases/latest) (first release: [v0.1.0](https://github.com/hivecommons/hotshot/releases/tag/v0.1.0)) and the [CHANGELOG](CHANGELOG.md). Check out a release tag to build that version — the command below checks out the newest one, so it does not need bumping per release:
 
 ```bash
 git clone https://github.com/hivecommons/hotshot.git
 cd hotshot
-git checkout v0.3.0
+git checkout "$(git tag --list 'v*' --sort=-v:refname | head -1)"
 bash scripts/build.sh
 sudo cp .build/release/hotshot /usr/local/bin/
 ```

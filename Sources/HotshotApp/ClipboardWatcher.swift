@@ -8,6 +8,14 @@ public final class ClipboardWatcher {
         _ event: String, _ severity: DiagnosticSeverity, _ path: String?, _ detail: String?
     ) -> Void
 
+    /// Writes pasteboard items; `NSPasteboard.writeObjects` is the production
+    /// implementation. Tests substitute a failing writer so the
+    /// `pasteboard.write_failed` branch can be reached without a pasteboard
+    /// server fault — `NSPasteboard` cannot be stubbed by subclassing, because
+    /// AppKit refuses to allocate Swift subclasses of it at runtime
+    /// (`+[… allocWithZone:]: unrecognized selector sent to class`).
+    public typealias PasteboardWrite = (_ objects: [NSPasteboardWriting]) -> Bool
+
     private let pasteboard: NSPasteboard
     private let screenshotDirectory: () -> String
     private let diagnostic: Diagnostic
@@ -89,15 +97,18 @@ public final class ClipboardWatcher {
     /// a shell-escaped plain-text POSIX path (GitHub Copilot CLI and other
     /// CLIs paste the path as text) all at once.
     /// Returns false when the pasteboard rejected the write.
+    /// `write` defaults to the watcher's pasteboard; tests pass a writer that
+    /// always fails so the rejected-write branch can be exercised (a real
+    /// `NSPasteboard` cannot be substituted — see `PasteboardWrite`).
     @discardableResult
-    func writePasteboard(pngData: Data, path: String) -> Bool {
+    func writePasteboard(pngData: Data, path: String, write: PasteboardWrite? = nil) -> Bool {
         let item = NSPasteboardItem()
         item.setData(pngData, forType: .png)
         item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
         item.setString(shellEscapedPath(path), forType: .string)
 
         pasteboard.clearContents()
-        let written = pasteboard.writeObjects([item])
+        let written = write?([item]) ?? pasteboard.writeObjects([item])
         // Don't let the watcher re-trigger on our own write.
         lastChangeCount = pasteboard.changeCount
         guard written else {
@@ -109,7 +120,8 @@ public final class ClipboardWatcher {
     }
 
     /// Load an on-disk screenshot onto the pasteboard (image + URL + path).
-    public func loadPasteboard(withFile path: String) {
+    /// `write` is the test seam of `writePasteboard` below.
+    public func loadPasteboard(withFile path: String, write: PasteboardWrite? = nil) {
         guard let data = FileManager.default.contents(atPath: path) else {
             diagnostic("pasteboard.read_failed", .warn, path, nil)
             return
@@ -125,15 +137,15 @@ public final class ClipboardWatcher {
             diagnostic("pasteboard.png_conversion_failed", .warn, path, nil)
             return
         }
-        writePasteboard(pngData: png, path: path)
+        writePasteboard(pngData: png, path: path, write: write)
     }
 
     /// Save the clipboard image to the screenshot folder and rewrite the
     /// pasteboard with image + file URL + plain-text path representations.
     /// Returns the saved path, or nil if there was no image to save or the
-    /// pasteboard write failed.
+    /// pasteboard write failed. `write` is the test seam of `writePasteboard`.
     @discardableResult
-    public func enrichWithSavedImage() -> String? {
+    public func enrichWithSavedImage(write: PasteboardWrite? = nil) -> String? {
         let dir = (screenshotDirectory() as NSString).expandingTildeInPath
 
         // Already enriched (image + control-character-free hotshot-*.png
@@ -172,7 +184,7 @@ public final class ClipboardWatcher {
             return nil
         }
 
-        guard writePasteboard(pngData: png, path: path) else { return nil }
+        guard writePasteboard(pngData: png, path: path, write: write) else { return nil }
         return path
     }
 }

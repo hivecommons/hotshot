@@ -19,13 +19,17 @@ the macOS app, Linux script, and Windows helper.
 
 ## Near term
 
-1. **Package distribution:** extend first-class install paths beyond Homebrew
-   on macOS. A Windows winget package is not planned: #422 was closed as not
-   supported, and the manifest submission
+1. **Package distribution:** keep the current install paths working — Homebrew
+   on macOS, the MSI and script on Windows, the script on Linux — and add
+   another only in response to recorded demand. A Windows winget package is
+   not planned: #422 was closed as not supported, and the manifest submission
    ([microsoft/winget-pkgs#517331](https://github.com/microsoft/winget-pkgs/pull/517331))
    is unmerged. The per-user MSI shipped in v0.3.0 and `windows/install.ps1`
-   remain the Windows install paths. Linux distro packages are the
-   follow-on candidate.
+   remain the Windows install paths. Linux distro packages (`.deb`, `.rpm`,
+   AUR and similar) are not planned either: none has been requested, so
+   `linux/install.sh` remains the Linux install path until a
+   [feature request](https://github.com/hivecommons/hotshot/issues/new?template=feature_request.yml)
+   records a need for one.
 2. **Cross-platform parity (consistent behavior):** keep Linux Wayland/X11
    (Linux display systems) and Windows behavior aligned
    with macOS for clipboard modes, typed injection, warning paths, and safe

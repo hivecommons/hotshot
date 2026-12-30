@@ -1,0 +1,16 @@
+name: AI credit check
+
+# Fails when a commit message credits an AI tool. The rules are in the reusable
+# workflow. To bump it, set the sha to a newer commit of hivecommons/infra main.
+on:
+  pull_request:
+    # edited: a new base branch changes which commits are read.
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  ai-credit:
+    permissions:
+      contents: read
+    uses: hivecommons/infra/.github/workflows/reusable-ai-credit-check.yml@c451bc63a64f56b3ee8ec99582b7e2e4c410acab # main

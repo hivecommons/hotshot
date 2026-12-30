@@ -118,6 +118,22 @@ final class TerminalInjectorTests: XCTestCase {
         XCTAssertEqual(events.map { $0.event }, [])
     }
 
+    func testDetectTargetCLILogsWhyTheTTYFetchFailed() {
+        let failed = makeInjector(outcome: { _ in .failure("code=-1743 automation permission denied") })
+        XCTAssertEqual(failed.detectTargetCLI(terminalBundleID: terminal), .claude)
+        XCTAssertEqual(eventNames, ["terminal.tty_fetch_failed"])
+        XCTAssertEqual(events.first?.severity, .warn)
+        XCTAssertEqual(events.first?.detail, "code=-1743 automation permission denied")
+    }
+
+    func testDetectTargetCLILogsWhenTheTTYScriptCannotCompile() {
+        let injector = makeInjector(outcome: { _ in .unavailable })
+        XCTAssertEqual(injector.detectTargetCLI(terminalBundleID: terminal), .claude)
+        XCTAssertEqual(eventNames, ["terminal.tty_fetch_failed"])
+        XCTAssertEqual(events.first?.severity, .warn)
+        XCTAssertEqual(events.first?.detail, "script could not be compiled")
+    }
+
     func testCommandsOnUnknownTTYAreEmpty() {
         XCTAssertEqual(makeInjector().commands(onTTY: "ttys-does-not-exist"), [])
     }
@@ -190,7 +206,9 @@ final class TerminalInjectorTests: XCTestCase {
         XCTAssertEqual(
             scripts.last,
             iterm2InjectionScript(text: "[\(screenshot)] ", autoReturn: false, autoFocus: false))
-        XCTAssertEqual(eventNames, ["injection.iterm2"], "a failed tty query is not an AppleScript error")
+        XCTAssertEqual(
+            eventNames, ["terminal.tty_fetch_failed", "injection.iterm2"],
+            "a failed tty query is logged as its own event, not an AppleScript error")
     }
 
     func testInjectPathFallsBackToClaudeWhenTTYIsEmpty() {
@@ -472,14 +490,6 @@ final class TerminalInjectorTests: XCTestCase {
         XCTAssertEqual(ttyLookups, [])
     }
 
-    // MARK: - runAppleScriptForResult
-
-    func testRunAppleScriptForResultReturnsNilOnFailureAndUnavailable() {
-        XCTAssertNil(makeInjector(outcome: { _ in .failure("x") }).runAppleScriptForResult("x"))
-        XCTAssertNil(makeInjector(outcome: { _ in .unavailable }).runAppleScriptForResult("x"))
-        XCTAssertEqual(makeInjector(outcome: { _ in .success("ok") }).runAppleScriptForResult("x"), "ok")
-    }
-
     // MARK: - default runner
 
     func testDefaultRunnerNeverSucceedsForSourceThatCannotCompile() {
@@ -498,7 +508,6 @@ final class TerminalInjectorTests: XCTestCase {
         // runner without an Automation prompt and exercises the success
         // mapping (`result.stringValue`) that the mocked runners bypass.
         XCTAssertEqual(TerminalInjector.appleScriptRunner("return \"ttys003\""), .success("ttys003"))
-        XCTAssertEqual(makeRealInjector().runAppleScriptForResult("return \"ttys003\""), "ttys003")
         XCTAssertTrue(makeRealInjector().runAppleScript("return \"ttys003\""))
     }
 
@@ -518,6 +527,5 @@ final class TerminalInjectorTests: XCTestCase {
             XCTAssertEqual(detail, "code=7 other", detail)
             XCTAssertFalse(detail.contains("boom"), "the raw message must stay out of normal diagnostics")
         }
-        XCTAssertNil(makeRealInjector().runAppleScriptForResult("error \"boom\" number 7"))
     }
 }

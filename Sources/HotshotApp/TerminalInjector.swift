@@ -96,11 +96,6 @@ public final class TerminalInjector {
         return .success(result.stringValue)
     }
 
-    func runAppleScriptForResult(_ source: String) -> String? {
-        if case .success(let value) = scriptRunner(source) { return value }
-        return nil
-    }
-
     /// List the commands of processes attached to a tty (e.g. "ttys003").
     /// `psPath` exists so tests can make the launch fail.
     func commands(onTTY tty: String, psPath: String = "/bin/ps") -> [String] {
@@ -131,7 +126,20 @@ public final class TerminalInjector {
     /// side effects; the tty-to-CLI decision itself is `resolveTargetCLI`,
     /// a pure HotshotCore function covered by unit tests.
     func detectTargetCLI(terminalBundleID bid: String) -> TargetCLI {
-        let ttyPath = ttyScript(forBundleID: bid).flatMap(runAppleScriptForResult)
+        var ttyPath: String?
+        if let script = ttyScript(forBundleID: bid) {
+            switch scriptRunner(script) {
+            case .success(let value): ttyPath = value
+            case .failure(let detail):
+                // Already redacted by the runner; without this the failure
+                // reads the same as a terminal that has no scriptable tty.
+                diagnostic(DiagnosticEvent.terminalTTYFetchFailed.rawValue, .warn, nil, nil, detail)
+            case .unavailable:
+                diagnostic(
+                    DiagnosticEvent.terminalTTYFetchFailed.rawValue, .warn, nil, nil,
+                    "script could not be compiled")
+            }
+        }
         if ttyPath == nil || ttyPath?.isEmpty == true {
             NSLog(
                 diagnosticLine(

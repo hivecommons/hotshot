@@ -16,6 +16,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Fixed
 
+- CI: the Label Helper workflow now checks that the commenter has triage permission or higher before a `/help-wanted`, `/good-first-issue` or `/hacktober-fest` comment adds its label; previously any GitHub account could label any issue or PR. The reply-only `/kind` and `/area` validation stays open to everyone (#514).
 - Linux: the end-of-run notification no longer says "Screenshot captured" when an injection or clipboard warning was logged; it now says the screenshot was saved but typing or the clipboard failed and points at the hotshot log. Warning events and fatal `die` notifications are unchanged (#506).
 - macOS: `terminal.cli_detected` now logs `cli=unknown` when no known CLI was found (or the tty was unknown) instead of `cli=claude`, matching Linux and Windows; the typed format is unchanged, and the runbook row documents it (#501).
 - macOS: a failed tty AppleScript fetch during CLI detection now logs `WARN terminal.tty_fetch_failed` with the redacted error classification (for example `code=-1743 automation permission denied`) before `terminal.tty_unknown`, instead of being swallowed so the cause could not be told from a terminal with no tty; `runbooks/injection-failure.md` documents it (#500).

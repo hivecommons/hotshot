@@ -4,11 +4,52 @@ on:
   issue_comment:
     types: [created]
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
+permissions: {}
 
 jobs:
+  # The reusable workflow adds a label for /help-wanted, /good-first-issue and
+  # /hacktober-fest without checking who commented, so check it here: only an
+  # account with triage permission or higher may trigger that write (#514).
+  authorize:
+    if: >-
+      github.event.comment.user.type != 'Bot' &&
+      (contains(github.event.comment.body, '/help-wanted') ||
+       contains(github.event.comment.body, '/good-first-issue') ||
+       contains(github.event.comment.body, '/hacktober-fest'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      allowed: ${{ steps.permission.outputs.allowed }}
+    steps:
+      - name: Check the commenter's repository permission
+        id: permission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+        run: |
+          allowed="$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${COMMENTER}/permission" \
+            --jq '.user.permissions.triage == true')"
+          echo "allowed=${allowed}" >> "$GITHUB_OUTPUT"
+          if [ "$allowed" != "true" ]; then
+            echo "::notice::Ignoring the label command: ${COMMENTER} does not have triage permission."
+          fi
+
   label-helper:
+    needs: authorize
+    # Fails closed: anything that is not an authorized label command must contain
+    # /kind or /area. Those only ever get a reply, and stay open to everyone; a
+    # comment containing one can never equal a label command, which the reusable
+    # workflow matches against the whole comment.
+    if: >-
+      !cancelled() &&
+      (needs.authorize.outputs.allowed == 'true' ||
+       contains(github.event.comment.body, '/kind') ||
+       contains(github.event.comment.body, '/area'))
+    # pull-requests: write cannot be dropped: the reusable job requests it, and a
+    # caller that grants less fails at startup.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
     uses: hivecommons/infra/.github/workflows/reusable-label-helper.yml@1416d68a1fd5bd475b96c8ddfcffc8539bfa6b08  # hivecommons/infra main pinned 2026-09-24

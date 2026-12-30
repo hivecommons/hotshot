@@ -31,6 +31,60 @@ final class DiagnosticLoggingTests: XCTestCase {
         XCTAssertEqual(redacted(script, verbose: true), script)
     }
 
+    func testAppleScriptErrorDetailKeepsOnlyNumberAndClassificationInNormalMode() {
+        // The raw NSAppleScript error dictionary quotes script fragments and
+        // names the target application, so it must not reach normal
+        // diagnostics (issue #493); the number and a stable classification
+        // keep the line triageable.
+        XCTAssertEqual(
+            appleScriptErrorDetail(
+                number: -1743, verbose: false,
+                fullDetail: "NSAppleScriptErrorMessage: tell application \"iTerm2\" …"),
+            "code=-1743 automation permission denied")
+        XCTAssertEqual(
+            appleScriptErrorDetail(number: -600, verbose: false, fullDetail: "raw"),
+            "code=-600 application not running")
+        XCTAssertEqual(
+            appleScriptErrorDetail(number: -609, verbose: false, fullDetail: "raw"),
+            "code=-609 connection invalid")
+        XCTAssertEqual(
+            appleScriptErrorDetail(number: -1708, verbose: false, fullDetail: "raw"),
+            "code=-1708 event not handled")
+        XCTAssertEqual(
+            appleScriptErrorDetail(number: 7, verbose: false, fullDetail: "raw"),
+            "code=7 other")
+    }
+
+    func testAppleScriptErrorDetailWithoutANumberStaysBounded() {
+        XCTAssertEqual(
+            appleScriptErrorDetail(number: nil, verbose: false, fullDetail: "raw"),
+            "code=unknown")
+    }
+
+    func testAppleScriptErrorDetailKeepsTheFullDictionaryWhenVerbose() {
+        let raw =
+            "NSAppleScriptErrorMessage: tell application \"iTerm2\" to write text \"/Users/me/secret.png\""
+        XCTAssertEqual(appleScriptErrorDetail(number: -1743, verbose: true, fullDetail: raw), raw)
+    }
+
+    func testAppleScriptErrorDetailNeverEvaluatesTheFullDetailInNormalMode() {
+        // The full description is an autoclosure, so a normal-mode call never
+        // even builds the raw string, mirroring `redacted`.
+        var evaluated = false
+        func rawDetail() -> String {
+            evaluated = true
+            return "raw"
+        }
+        XCTAssertEqual(
+            appleScriptErrorDetail(number: -1743, verbose: false, fullDetail: rawDetail()),
+            "code=-1743 automation permission denied")
+        XCTAssertFalse(evaluated)
+        XCTAssertEqual(
+            appleScriptErrorDetail(number: -1743, verbose: true, fullDetail: rawDetail()),
+            "raw")
+        XCTAssertTrue(evaluated)
+    }
+
     func testDiagnosticLineIncludesStableEventAndSeverityWithoutDetail() {
         XCTAssertEqual(
             diagnosticLine(event: "watcher.started"),

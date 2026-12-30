@@ -509,7 +509,15 @@ final class TerminalInjectorTests: XCTestCase {
         guard case .failure(let detail) = TerminalInjector.appleScriptRunner("error \"boom\" number 7") else {
             return XCTFail("a runtime error must surface as .failure")
         }
-        XCTAssertTrue(detail.contains("boom"), detail)
+        if verboseDiagnosticsEnabled() {
+            XCTAssertTrue(detail.contains("boom"), detail)
+        } else {
+            // The raw message (which quotes the script) stays out of normal
+            // diagnostics (#493); only the number and its classification
+            // remain, as in ClipboardWatcher's write errors.
+            XCTAssertEqual(detail, "code=7 other", detail)
+            XCTAssertFalse(detail.contains("boom"), "the raw message must stay out of normal diagnostics")
+        }
         XCTAssertNil(makeRealInjector().runAppleScriptForResult("error \"boom\" number 7"))
     }
 }

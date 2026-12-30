@@ -31,6 +31,39 @@ public func redacted(_ value: @autoclosure () -> String, verbose: Bool) -> Strin
     verbose ? value() : "<redacted>"
 }
 
+/// Reduce an `NSAppleScript` failure to the bounded `applescript.error`
+/// detail: the error number plus a stable classification. The raw error
+/// dictionary can quote fragments of the generated script and name the
+/// target application (issue #493), so it reaches the log only in verbose
+/// mode, like every other value the issue #77 redaction guards.
+public func appleScriptErrorDetail(
+    number: Int?,
+    verbose: Bool,
+    fullDetail: @autoclosure () -> String
+) -> String {
+    if verbose { return fullDetail() }
+    guard let number else { return "code=unknown" }
+    return "code=\(number) \(appleScriptErrorClassification(number))"
+}
+
+/// Stable classifications for the AppleScript error numbers behind most
+/// injection failures, so `applescript.error` stays filterable without its
+/// raw message. Names follow `MacErrors.h`.
+func appleScriptErrorClassification(_ number: Int) -> String {
+    switch number {
+    case -1743:  // errAEEventNotPermitted: Automation permission missing or revoked
+        return "automation permission denied"
+    case -600:  // procNotFound: the target application is not running
+        return "application not running"
+    case -609:  // connectionInvalid: the target application went away mid-event
+        return "connection invalid"
+    case -1708:  // errAEEventNotHandled: the target did not handle the event
+        return "event not handled"
+    default:
+        return "other"
+    }
+}
+
 /// Format a stable, bounded diagnostic line of the form
 /// "Hotshot [SEVERITY] event.name: detail" so common capture, clipboard,
 /// watcher, and injection failures stay identifiable by event name and

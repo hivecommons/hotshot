@@ -44,9 +44,14 @@ function Get-TargetCli {
         foreach ($pr in $proc) {
             $name = if ($pr.Name) { $pr.Name.ToLower() } else { '' }
             $cmd = if ($pr.CommandLine) { $pr.CommandLine.ToLower() } else { '' }
-            if ($name -eq 'claude.exe') { $sawClaude = $true }
-            if ($name -eq 'gemini.exe') { $sawGemini = $true }
-            if ($name -in @('copilot.exe', 'aider.exe', 'opencode.exe')) { $sawPlain = $true }
+            # The process Name is matched with the same leaf-and-extension rule
+            # as the CommandLine tokens below (contract/ai-cli-targets.json):
+            # claude-code.exe must classify like a claude-code argv token, which
+            # the previous .exe-suffixed literals missed.
+            $nameLeaf = ($name -split '[\\/]')[-1] -replace '\.(exe|cmd|bat|ps1|mjs|js|cjs)$', ''
+            if ($nameLeaf -eq 'claude' -or $nameLeaf -eq 'claude-code') { $sawClaude = $true }
+            if ($nameLeaf -in @('copilot', 'aider', 'opencode')) { $sawPlain = $true }
+            if ($nameLeaf -eq 'gemini') { $sawGemini = $true }
             # Tokenize quote-aware so a space inside a quoted path ("claude projects")
             # cannot produce a bare 'claude' token.
             foreach ($m in [regex]::Matches($cmd, '"([^"]*)"|(\S+)')) {

@@ -13,6 +13,15 @@ SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/hotshot-capture.sh"
 PASS=0
 FAIL=0
 
+# jq parses the shared contract fixtures below, and the Wayland focus
+# stubs run the real script's jq-dependent sway/hyprland focus detection,
+# so the suite needs it on the host. Fail up front with the install hint
+# instead of one generic failure plus silently skipped fixture cases.
+if ! command -v jq >/dev/null 2>&1; then
+    echo "FAIL - this suite requires jq (contract fixtures, sway/hyprland focus detection); install jq" >&2
+    exit 1
+fi
+
 check() { # $1 = description, $2 = condition result ($?)
     if [ "$2" -eq 0 ]; then
         PASS=$((PASS + 1))
@@ -324,9 +333,16 @@ fi
 # distro. Copying the sleep binary does not: on Ubuntu 26.04 (Rust coreutils)
 # the copy does not behave as sleep under another name, the tree dies at
 # once, and every comm-based classification silently sees only the root.
+# The fixture loop below spawns one binary per fixture leaf, so the set is
+# derived from the fixtures themselves: a future leaf missing from a
+# hand-written list would fail confusingly on a nonexistent $FAKEBIN/<leaf>
+# instead of a red classification assert.
+FIXTURES="$(cd "$(dirname "$SCRIPT")/.." && pwd)/contract/ai-cli-fixtures.json"
+TARGETS="$(cd "$(dirname "$SCRIPT")/.." && pwd)/contract/ai-cli-targets.json"
+mapfile -t fixture_leaves < <(jq -r '[.cases[].leaves[]] | unique | .[]' "$FIXTURES")
 FAKEBIN="$TMP/fakebin"
 mkdir -p "$FAKEBIN"
-for name in claude claude-code claudette copilot aider opencode gemini zsh vim; do
+for name in claude copilot aider opencode gemini "${fixture_leaves[@]}"; do
     printf '#!/bin/bash\nsleep "$@"\n' >"$FAKEBIN/$name"
     chmod +x "$FAKEBIN/$name"
 done
@@ -382,9 +398,15 @@ assert_eq "classify_cli: claude + copilot siblings -> plain" "plain" "$(classify
 
 # Shared contract fixtures (contract/ai-cli-fixtures.json): every case is a
 # set of sibling processes, one per leaf name, under one root.
-FIXTURES="$(cd "$(dirname "$SCRIPT")/.." && pwd)/contract/ai-cli-fixtures.json"
 fixture_count="$(jq '.cases | length' "$FIXTURES")"
 check "contract fixtures: file has cases" "$([ "${fixture_count:-0}" -gt 0 ] && echo 0 || echo 1)"
+# A name added to the contract's kinds without a fixture leaf would be
+# silently untested on every platform, so every name must appear in a leaf.
+while IFS= read -r spec_name; do
+    ok=1
+    jq -e --arg n "$spec_name" '[.cases[].leaves[]] | any(. == $n)' "$FIXTURES" >/dev/null && ok=0
+    check "contract fixtures: kinds name '$spec_name' appears in a fixture leaf" "$ok"
+done < <(jq -r '.kinds[].names[]' "$TARGETS")
 for ((i = 0; i < fixture_count; i++)); do
     fx_name="$(jq -r ".cases[$i].name" "$FIXTURES")"
     fx_expect="$(jq -r ".cases[$i].expect" "$FIXTURES")"

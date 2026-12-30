@@ -10,7 +10,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Changed
 
-- macOS: a terminal running both `claude` and another known CLI now gets the plain path, as Linux and Windows already did, instead of the bracketed form; `claude-code` is recognized on macOS and Linux as it was on Windows (#480).
+- `claude-code` is recognized as the Claude Code CLI on macOS and Linux, as it already was on Windows; Windows additionally now matches that name as a process name (`claude-code.exe`), not only as a command-line token (#480). (The macOS multi-CLI plain-path tie-break this PR's contract also states shipped separately — see the #481 entry under Fixed.)
 
 ### Fixed
 

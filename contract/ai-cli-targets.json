@@ -7,7 +7,7 @@
     "plain": { "typedText": "<escaped path>", "names": ["copilot", "aider", "opencode"] },
     "gemini": { "typedText": "@<escaped path>", "names": ["gemini"] }
   },
-  "typing": "The claude form types the path raw and refuses it when it contains shell command metacharacters; the plain and gemini forms backslash-escape the path on macOS and Linux and double-quote it on Windows. Every platform refuses paths containing control characters.",
+  "typing": "The claude form types the path raw and refuses it when it contains a shell command metacharacter; the refusal class shared by all three platforms is $ ` ; | & < > !. The plain and gemini forms backslash-escape the path on macOS and Linux. On Windows the plain form double-quotes the path only when it contains whitespace or a shell metacharacter (otherwise it is typed bare) and refuses paths containing a double quote, $ or a backtick; the gemini form always double-quotes (@\"path\") and refuses a literal double quote. Every platform refuses paths containing control characters.",
   "tieBreak": {
     "rule": "If CLIs of two or more different kinds are in one tree the focused tab is unknown: resolve to 'plain', the one form every CLI accepts. A single kind resolves to itself.",
     "multiKindResult": "plain"

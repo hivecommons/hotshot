@@ -57,6 +57,18 @@ Describe 'Get-TargetCli' {
         Get-TargetCli 100 | Should -Be 'claude'
     }
 
+    It 'detects claude-code by process name alone' {
+        # The contract matches process names with the same leaf rule as argv
+        # tokens, so the claude-code.exe spelling must classify without any
+        # help from the command line (here: none is even reported).
+        $script:ChildName = 'claude-code.exe'
+        $script:ChildCommandLine = $null
+        $script:GrandchildName = 'pwsh.exe'
+        $script:GrandchildCommandLine = 'pwsh'
+
+        Get-TargetCli 100 | Should -Be 'claude'
+    }
+
     It 'detects claude-code from a descendant command line' {
         $script:ChildName = 'node.exe'
         $script:ChildCommandLine = 'node C:\Tools\claude-code.cmd'

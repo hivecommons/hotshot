@@ -1664,7 +1664,10 @@ assert_eq "e2e notify success: notification names the CLI" \
 ok=1; [ -s "$shot" ] && ok=0
 check "e2e notify success: screenshot created and echoed" "$ok"
 
-# Injection warning (no xdotool) -> the notification must not claim plain success.
+# Injection warning (no xdotool) -> the notification must not claim plain
+# success. Without xdotool the X11 focus step cannot run either, so no CLI is
+# detected and the notification names none; the clipboard case below keeps
+# xdotool and covers the named-CLI shape.
 NOTIFYNOXDO="$TMP/notifynoxdo"
 mkdir -p "$NOTIFYNOXDO"
 cp "$STUBS/maim" "$STUBS/xclip" "$NOTIFYSTUBS/notify-send" "$NOTIFYNOXDO/"
@@ -1673,7 +1676,7 @@ shot="$(run_e2e_stubs "$NOTIFYNOXDO" "$root" --full 2>/dev/null)"
 rc=$?
 assert_eq "e2e notify injection warning: exit 0" "0" "$rc"
 assert_eq "e2e notify injection warning: notification reports the failure" \
-    "hotshot Screenshot saved, but typing or the clipboard failed (CLI: claude); see the hotshot log" "$(cat "$NOTIFYLOG")"
+    "hotshot Screenshot saved, but typing or the clipboard failed (CLI: unknown); see the hotshot log" "$(cat "$NOTIFYLOG")"
 
 # Clipboard warning (no xclip) -> same.
 NOTIFYNOXCLIP="$TMP/notifynoxclip"

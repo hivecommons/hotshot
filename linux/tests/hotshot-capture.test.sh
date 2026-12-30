@@ -1664,6 +1664,29 @@ assert_eq "e2e notify success: notification names the CLI" \
 ok=1; [ -s "$shot" ] && ok=0
 check "e2e notify success: screenshot created and echoed" "$ok"
 
+# Injection warning (no xdotool) -> the notification must not claim plain
+# success. Without xdotool the X11 focus step cannot run either, so no CLI is
+# detected and the notification names none; the clipboard case below keeps
+# xdotool and covers the named-CLI shape.
+NOTIFYNOXDO="$TMP/notifynoxdo"
+mkdir -p "$NOTIFYNOXDO"
+cp "$STUBS/maim" "$STUBS/xclip" "$NOTIFYSTUBS/notify-send" "$NOTIFYNOXDO/"
+rm -f "$NOTIFYLOG"
+shot="$(run_e2e_stubs "$NOTIFYNOXDO" "$root" --full 2>/dev/null)"
+rc=$?
+assert_eq "e2e notify injection warning: exit 0" "0" "$rc"
+assert_eq "e2e notify injection warning: notification reports the failure" \
+    "hotshot Screenshot saved, but typing or the clipboard failed (CLI: unknown); see the hotshot log" "$(cat "$NOTIFYLOG")"
+
+# Clipboard warning (no xclip) -> same.
+NOTIFYNOXCLIP="$TMP/notifynoxclip"
+mkdir -p "$NOTIFYNOXCLIP"
+cp "$STUBS/maim" "$STUBS/xdotool" "$NOTIFYSTUBS/notify-send" "$NOTIFYNOXCLIP/"
+rm -f "$NOTIFYLOG"
+shot="$(run_e2e_stubs "$NOTIFYNOXCLIP" "$root" --full 2>/dev/null)"
+assert_eq "e2e notify clipboard warning: notification reports the failure" \
+    "hotshot Screenshot saved, but typing or the clipboard failed (CLI: claude); see the hotshot log" "$(cat "$NOTIFYLOG")"
+
 # Interpreter-wrapped claude (comm is the interpreter, only the cmdline names
 # the script, as with `node .../claude`) -> classified claude end to end. The
 # notification is the only output that distinguishes claude from unknown.
@@ -1735,22 +1758,30 @@ setsid bash -c '"$1" 300 & exec -a "$0" sleep 300' "$FAKEBIN/claude" "$FAKEBIN/c
 nc_root=$!
 CHILD_PIDS+=("$nc_root")
 sleep 0.3
-cat() {
-    case "$*" in */children*) return 1 ;; esac
-    command cat "$@"
-}
-ok=1; [ "$(descendants "$nc_root" 2>/dev/null | wc -l)" -ge 2 ] && ok=0
+# The cat stubs are defined inside a subshell body, so they cannot leak into
+# the rest of the suite; at top level, shellcheck <= 0.10 also reports every
+# earlier `cat` in this file as SC2218 "function is only defined later".
+without_children_files() ( # $@ = command to run
+    cat() {
+        case "$*" in */children*) return 1 ;; esac
+        command cat "$@"
+    }
+    "$@"
+)
+without_cat() ( # $@ = command to run
+    cat() { return 1; }
+    "$@"
+)
+ok=1; [ "$(without_children_files descendants "$nc_root" 2>/dev/null | wc -l)" -ge 2 ] && ok=0
 check "descendants: pgrep fallback without children files walks the tree" "$ok"
 assert_eq "classify_cli: no children files -> claude via pgrep fallback" \
-    "claude" "$(classify_cli "$nc_root" 2>/dev/null)"
+    "claude" "$(without_children_files classify_cli "$nc_root" 2>/dev/null)"
 have() { [ "$1" != pgrep ] && command -v "$1" >/dev/null 2>&1; }
-ok=1; [ "$(descendants "$nc_root" 2>/dev/null | wc -l)" -ge 2 ] && ok=0
+ok=1; [ "$(without_children_files descendants "$nc_root" 2>/dev/null | wc -l)" -ge 2 ] && ok=0
 check "descendants: /proc stat fallback without children files or pgrep" "$ok"
-cat() { return 1; }
-warn="$(descendants "$nc_root" 2>&1 >/dev/null)"
+warn="$(without_cat descendants "$nc_root" 2>&1 >/dev/null)"
 case "$warn" in *"[WARN] cli.detection_unavailable"*) ok=0 ;; *) ok=1 ;; esac
 check "descendants: WARN cli.detection_unavailable when no source is usable" "$ok"
-unset -f cat
 eval "$(extract_fn have)"
 
 # The same three paths end to end: the real script, with a cat stub on PATH

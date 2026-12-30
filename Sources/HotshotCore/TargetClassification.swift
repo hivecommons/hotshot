@@ -43,10 +43,11 @@ public func injectionTarget(forBundleID bid: String) -> InjectionTarget {
 /// per-argument data that would tell them apart is exactly what `ps` lacks.
 let commandInterpreterNames: Set<String> = ["node", "python", "python3", "env"]
 
-/// Classify the commands running on a tty. `ps -o command=` carries no
-/// argument boundaries, so a token is matched only at a position that can
-/// name a command: the first token of a command line, or the token directly
-/// after a known interpreter (`node`, `python3`, `env`, …). That rule is
+/// Classify the commands running on a tty per `contract/ai-cli-targets.json`.
+/// `ps -o command=` carries no argument boundaries, so a token is matched
+/// only at a position that can name a command: the first token of a command
+/// line, or the token directly after a known interpreter (`node`,
+/// `python3`, `env`, …). That rule is
 /// stricter than the Linux and Windows classifiers, which read per-argument
 /// argv from `/proc/<pid>/cmdline` and a quote-aware `CommandLine` split and
 /// match a CLI name in any whole argument — `grep claude README.md` still
@@ -54,10 +55,11 @@ let commandInterpreterNames: Set<String> = ["node", "python", "python3", "env"]
 /// (a `claude` directory in a path, an edited `copilot-notes.md`) is
 /// invisible to them. Such embedded names no longer classify here either.
 ///
-/// Two different known CLIs on one tty mean a multi-tab terminal whose
-/// focused tab is unknown; the answer is `.plainPath`, the one form every
-/// known CLI accepts — the same rule the Linux and Windows ports apply.
-/// Gemini CLI's `@path` form is used only when it is the sole known CLI.
+/// A single CLI kind resolves to itself, but CLIs of two or more different
+/// kinds in one tree (a multi-tab terminal whose focused tab is unknown)
+/// resolve to the plain path, the one form every CLI accepts — the same rule
+/// the Linux and Windows ports apply. Gemini CLI's `@path` form is used only
+/// when it is the sole known CLI.
 public func classifyCommands(_ commands: [String]) -> TargetCLI? {
     var sawClaude = false
     var sawPlainPathCLI = false
@@ -67,7 +69,7 @@ public func classifyCommands(_ commands: [String]) -> TargetCLI? {
         for (index, token) in cmd.split(separator: " ").enumerated() {
             let name = (String(token) as NSString).lastPathComponent.lowercased()
             if index == 0 || afterInterpreter {
-                if name == "claude" { sawClaude = true }
+                if name == "claude" || name == "claude-code" { sawClaude = true }
                 if name == "copilot" || name == "aider" || name == "opencode" {
                     sawPlainPathCLI = true
                 }

@@ -221,6 +221,57 @@ final class ClipboardWatcherTests: XCTestCase {
         XCTAssertEqual(detected, [pasteboard.changeCount])
     }
 
+    /// The write seam stands in for a pasteboard server fault: a real
+    /// `NSPasteboard` cannot be stubbed by subclassing (AppKit refuses to
+    /// allocate Swift subclasses of it at runtime), so the failing writer is
+    /// injected through `writePasteboard`'s `write` collaborator instead.
+    func testWritePasteboardReportsFailureWhenThePasteboardRejectsTheWrite() throws {
+        let watcher = makeWatcher()
+        let path = (directory as NSString).appendingPathComponent("rejected.png")
+
+        let written = watcher.writePasteboard(
+            pngData: try imageData(.png), path: path, write: { _ in false })
+
+        XCTAssertFalse(written)
+        XCTAssertEqual(events.map { $0.event }, ["pasteboard.write_failed"])
+        XCTAssertEqual(events.first?.severity, .error)
+        XCTAssertEqual(events.first?.path, path)
+        XCTAssertNil(events.first?.detail)
+    }
+
+    func testWritePasteboardAdoptsChangeCountEvenWhenTheWriteIsRejected() throws {
+        var detected: [Int] = []
+        let watcher = makeWatcher()
+        watcher.onImageDetected = { detected.append($0) }
+
+        watcher.writePasteboard(
+            pngData: try imageData(.png),
+            path: (directory as NSString).appendingPathComponent("rejected.png"),
+            write: { _ in false })
+        watcher.check()
+
+        XCTAssertEqual(detected, [], "a rejected write must not make the watcher re-fire")
+    }
+
+    func testEnrichWithSavedImageReturnsNilWhenThePasteboardRejectsTheWrite() throws {
+        setPasteboardData(try imageData(.png), forType: .png)
+
+        let result = makeWatcher().enrichWithSavedImage(write: { _ in false })
+
+        XCTAssertNil(result)
+        XCTAssertEqual(events.map { $0.event }, ["pasteboard.write_failed"])
+    }
+
+    func testLoadPasteboardReportsWriteFailureWhenThePasteboardRejectsTheWrite() throws {
+        let path = (directory as NSString).appendingPathComponent("shot.png")
+        try imageData(.png).write(to: URL(fileURLWithPath: path))
+
+        makeWatcher().loadPasteboard(withFile: path, write: { _ in false })
+
+        XCTAssertEqual(events.map { $0.event }, ["pasteboard.write_failed"])
+        XCTAssertEqual(events.first?.path, path)
+    }
+
     // MARK: - enrichWithSavedImage
 
     func testEnrichWithSavedImageSavesHotshotPNGAndRewritesThePasteboard() throws {

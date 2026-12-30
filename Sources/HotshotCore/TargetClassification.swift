@@ -35,18 +35,38 @@ public func injectionTarget(forBundleID bid: String) -> InjectionTarget {
     }
 }
 
+/// Interpreters whose following `ps` token can hold the real command
+/// (`node …/claude`, `env gemini`, `python3 …/aider`), mirroring the
+/// wrapper-aware per-argument reads the Linux and Windows classifiers do.
+private let commandPositionInterpreters: Set<String> = [
+    "node", "python3", "python", "env",
+]
+
+/// The lowercase last path component of a `ps` output token.
+private func tokenLeafName(_ token: Substring) -> String {
+    (String(token) as NSString).lastPathComponent.lowercased()
+}
+
 /// Classify the commands running on a tty. Claude wins ties since the
 /// bracketed form was hotshot's historical default. Gemini CLI's `@path` form
 /// is used only when it is the sole known CLI; next to a plain-path CLI the
-/// plain path wins. `ps -o command=` carries no
-/// argument boundaries, so a `claude <x>` directory inside an argument can
-/// still match here, unlike the Linux and Windows per-argument classifiers.
+/// plain path wins. `ps -o command=` joins argv with spaces and carries no
+/// argument boundaries, so only argv positions that can hold a command name
+/// are considered: the first token, and the token right after a known
+/// interpreter. A CLI name that appears only inside an argument (`echo "my
+/// claude notes"`) cannot classify here — unlike the Linux and Windows
+/// per-argument classifiers, which see real argument boundaries and are
+/// therefore immune to that false positive.
 public func classifyCommands(_ commands: [String]) -> TargetCLI? {
     var sawPlainPathCLI = false
     var sawGemini = false
     for cmd in commands {
-        for token in cmd.split(separator: " ") {
-            let name = (String(token) as NSString).lastPathComponent.lowercased()
+        let tokens = Array(cmd.split(separator: " "))
+        for (index, token) in tokens.enumerated() {
+            guard index == 0 || commandPositionInterpreters.contains(tokenLeafName(tokens[index - 1])) else {
+                continue
+            }
+            let name = tokenLeafName(token)
             if name == "claude" { return .claude }
             if name == "copilot" || name == "aider" || name == "opencode" {
                 sawPlainPathCLI = true

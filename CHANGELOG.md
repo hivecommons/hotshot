@@ -6,6 +6,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Fixed
 
+- macOS: CLI detection no longer matches a CLI name that appears only inside a command argument. `ps -o command=` output is split on spaces, so a session running e.g. `echo "my claude notes"` or `cp "…/claude shots" …` was classified as Claude and received the bracketed form even though no Claude Code session was running; classification now considers only argv positions that can hold a command name (argv[0] and the token after a known interpreter such as `node`, `python3` or `env`), the same argument-versus-command distinction the Linux and Windows classifiers already make from per-argument process data (#481).
 - Windows: a failed clipboard rewrite after a capture now logs `WARN clipboard.rewrite_failed` with the exception type (the message only with `HOTSHOT_VERBOSE_LOGGING=1`), instead of a free-text `hotshot: could not rewrite the clipboard:` line with no severity or event name that filtering the capture log for `[WARN]` missed and that logged the raw exception text by default; `runbooks/injection-failure.md` documents it (#477).
 
 ## [0.3.1] - 2026-12-28

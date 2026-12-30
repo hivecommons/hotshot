@@ -63,6 +63,28 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(classifyCommands(["/Applications/CLAUDE"]), .claude)
     }
 
+    func testClassifyCommandsIgnoresCliLeafsInsideArguments() {
+        // `ps -o command=` joins argv with spaces and carries no argument
+        // boundaries, so a CLI leaf that can only have come from inside an
+        // argument must not classify; Linux and Windows read per-argument
+        // argv and are immune to these.
+        XCTAssertNil(classifyCommands(["echo my claude notes"]))
+        XCTAssertNil(classifyCommands(["cp /Users/me/My Shots/claude shots/ /tmp/"]))
+        XCTAssertNil(classifyCommands(["grep claude README.md"]))
+        XCTAssertNil(classifyCommands(["tail -f logs/claude"]))
+        XCTAssertNil(classifyCommands(["vim notes about gemini here"]))
+        // Command-name positions still classify: argv[0] ...
+        XCTAssertEqual(classifyCommands(["claude --model x"]), .claude)
+        XCTAssertEqual(classifyCommands(["copilot --help"]), .plainPath)
+        // ... and the token after a known interpreter, chained ones included.
+        XCTAssertEqual(classifyCommands(["node /opt/bin/claude"]), .claude)
+        XCTAssertEqual(classifyCommands(["python3 /opt/bin/aider --model x"]), .plainPath)
+        XCTAssertEqual(classifyCommands(["env node /opt/bin/gemini"]), .atPath)
+        // A wrapper that is not a known interpreter leaves the position
+        // unclassified; the caller falls back to the historical default.
+        XCTAssertNil(classifyCommands(["sudo /opt/bin/claude"]))
+    }
+
     // MARK: - injectionTarget
 
     func testInjectionTargetSelectsITerm2ForItsBundleID() {

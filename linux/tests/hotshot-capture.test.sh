@@ -391,10 +391,19 @@ done
 # argument is visible in it the way classify_cli reads a tree — as a
 # process's comm base name or the leaf name of one of its argv tokens. A
 # forked-but-not-yet-exec'd grandchild still carries the spawning shell's
-# argv, whose token leaves do not match any final name, so the poll cannot
-# return before the final process images are in place. The 10ms poll and the
-# ~1s ceiling (100 tries) keep a tree that never forms failing the check
-# below — and the assert that follows — instead of hanging the suite.
+# argv, whose token leaves match no final name, so a site that waits on a
+# grandchild's name gates on the real exec. A site whose required name is
+# already a leaf of an argv the tree shows at spawn (an interpreter-wrapped
+# root, or a literal $FAKEBIN/<name> argument) may pass before a background
+# child has exec'd; that is consequence-free, because classify_cli applies
+# the identical rule to the identical argv, so the intermediate state
+# already classifies to the asserted value. The 10ms poll and the ~1s
+# ceiling (100 tries, plus per-iteration scan time) keep a tree that never
+# forms failing the check below — and the assert that follows — instead of
+# hanging the suite; that check's FAIL line goes to stderr so it stays
+# visible when wait_for_tree runs inside a command substitution
+# (spawn_tree), whose capture would otherwise swallow it and mangle the
+# echoed pid.
 wait_for_tree() { # $1 = label, $2 = root pid, $3 = min process count, $4.. = required names
     local label="$1" root="$2" min="$3" tree pid comm tok names name ok try
     shift 3
@@ -418,7 +427,7 @@ wait_for_tree() { # $1 = label, $2 = root pid, $3 = min process count, $4.. = re
         [ "$ok" = 1 ] && return 0
         sleep 0.01
     done
-    check "tree readiness: $label never became visible within 1s" 1
+    check "tree readiness: $label never became visible within ~1s" 1 >&2
     return 1
 }
 

@@ -35,45 +35,51 @@ public func injectionTarget(forBundleID bid: String) -> InjectionTarget {
     }
 }
 
-/// Interpreters whose following `ps` token can hold the real command
-/// (`node …/claude`, `env gemini`, `python3 …/aider`), mirroring the
-/// wrapper-aware per-argument reads the Linux and Windows classifiers do.
-private let commandPositionInterpreters: Set<String> = [
-    "node", "python3", "python", "env",
-]
+/// Interpreters whose next token on a `ps -o command=` line is the wrapped
+/// CLI's own command (`node …/claude`, `python3 …/aider`, `env opencode`):
+/// the only non-first argv position that can name a command. Matched by leaf
+/// name, so `/usr/bin/env` counts. Flags between the interpreter and the
+/// command (`env -i claude`, `node --flag script.js`) are not skipped — the
+/// per-argument data that would tell them apart is exactly what `ps` lacks.
+let commandInterpreterNames: Set<String> = ["node", "python", "python3", "env"]
 
-/// The lowercase last path component of a `ps` output token.
-private func tokenLeafName(_ token: Substring) -> String {
-    (String(token) as NSString).lastPathComponent.lowercased()
-}
-
-/// Classify the commands running on a tty. Claude wins ties since the
-/// bracketed form was hotshot's historical default. Gemini CLI's `@path` form
-/// is used only when it is the sole known CLI; next to a plain-path CLI the
-/// plain path wins. `ps -o command=` joins argv with spaces and carries no
-/// argument boundaries, so only argv positions that can hold a command name
-/// are considered: the first token, and the token right after a known
-/// interpreter. A CLI name that appears only inside an argument (`echo "my
-/// claude notes"`) cannot classify here — unlike the Linux and Windows
-/// per-argument classifiers, which see real argument boundaries and are
-/// therefore immune to that false positive.
+/// Classify the commands running on a tty. `ps -o command=` carries no
+/// argument boundaries, so a token is matched only at a position that can
+/// name a command: the first token of a command line, or the token directly
+/// after a known interpreter (`node`, `python3`, `env`, …). That rule is
+/// stricter than the Linux and Windows classifiers, which read per-argument
+/// argv from `/proc/<pid>/cmdline` and a quote-aware `CommandLine` split and
+/// match a CLI name in any whole argument — `grep claude README.md` still
+/// classifies there, while only a name embedded inside a larger argument
+/// (a `claude` directory in a path, an edited `copilot-notes.md`) is
+/// invisible to them. Such embedded names no longer classify here either.
+///
+/// Two different known CLIs on one tty mean a multi-tab terminal whose
+/// focused tab is unknown; the answer is `.plainPath`, the one form every
+/// known CLI accepts — the same rule the Linux and Windows ports apply.
+/// Gemini CLI's `@path` form is used only when it is the sole known CLI.
 public func classifyCommands(_ commands: [String]) -> TargetCLI? {
+    var sawClaude = false
     var sawPlainPathCLI = false
     var sawGemini = false
     for cmd in commands {
-        let tokens = Array(cmd.split(separator: " "))
-        for (index, token) in tokens.enumerated() {
-            guard index == 0 || commandPositionInterpreters.contains(tokenLeafName(tokens[index - 1])) else {
-                continue
+        var afterInterpreter = false
+        for (index, token) in cmd.split(separator: " ").enumerated() {
+            let name = (String(token) as NSString).lastPathComponent.lowercased()
+            if index == 0 || afterInterpreter {
+                if name == "claude" { sawClaude = true }
+                if name == "copilot" || name == "aider" || name == "opencode" {
+                    sawPlainPathCLI = true
+                }
+                if name == "gemini" { sawGemini = true }
             }
-            let name = tokenLeafName(token)
-            if name == "claude" { return .claude }
-            if name == "copilot" || name == "aider" || name == "opencode" {
-                sawPlainPathCLI = true
-            }
-            if name == "gemini" { sawGemini = true }
+            afterInterpreter = commandInterpreterNames.contains(name)
         }
     }
+    if [sawClaude, sawPlainPathCLI, sawGemini].filter({ $0 }).count > 1 {
+        return .plainPath
+    }
+    if sawClaude { return .claude }
     if sawPlainPathCLI { return .plainPath }
     return sawGemini ? .atPath : nil
 }

@@ -37,7 +37,7 @@ final class HotshotCoreTests: XCTestCase {
     }
 
     func testClassifyCommandsGeminiTieRules() {
-        XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/gemini", "/opt/homebrew/bin/claude"]), .claude)
+        XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/gemini", "/opt/homebrew/bin/claude"]), .plainPath)
         XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/gemini", "/usr/local/bin/copilot"]), .plainPath)
         XCTAssertEqual(classifyCommands(["/usr/local/bin/aider", "gemini"]), .plainPath)
         XCTAssertNil(classifyCommands(["vim gemini-notes.md", "/usr/local/bin/gemini2"]))
@@ -48,8 +48,48 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(cli, .atPath)
     }
 
-    func testClassifyCommandsPrefersClaudeWhenBothArePresent() {
-        XCTAssertEqual(classifyCommands(["/usr/local/bin/copilot", "/opt/homebrew/bin/claude"]), .claude)
+    func testClassifyCommandsAnswersPlainPathWhenClaudeAndPlainCliShareTheTTY() {
+        // Two different known CLIs on one tty is a multi-tab terminal whose
+        // focused tab is unknown; the plain path is the one form every CLI
+        // accepts — the rule the Linux and Windows ports already apply.
+        XCTAssertEqual(classifyCommands(["/usr/local/bin/copilot", "/opt/homebrew/bin/claude"]), .plainPath)
+    }
+
+    func testClassifyCommandsMatchesInterpreterWrappedCommands() {
+        // `ps -o command=` has no argument boundaries, so a CLI name counts
+        // only at argv[0] or right after the interpreter that wraps it.
+        XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/claude"]), .claude)
+        XCTAssertEqual(classifyCommands(["python /usr/local/bin/copilot"]), .plainPath)
+        XCTAssertEqual(classifyCommands(["env gemini"]), .atPath)
+        // Chained interpreters keep handing the position to the next token.
+        XCTAssertEqual(classifyCommands(["env node /opt/bin/gemini"]), .atPath)
+        // A flag or env assignment between the interpreter and the command
+        // consumes the command position (`ps` cannot tell it apart from a
+        // command name), so the session falls back to the historical
+        // bracketed default.
+        XCTAssertNil(classifyCommands(["env VAR=x gemini"]))
+        XCTAssertNil(classifyCommands(["python3 -u /opt/bin/aider"]))
+        XCTAssertNil(classifyCommands(["python3 -m aider"]))
+    }
+
+    func testClassifyCommandsIgnoresCliNamesInsideArguments() {
+        // A CLI name that is only another command's argument (a directory in
+        // a path, a log file, a note being edited) must not classify, since
+        // `ps` output cannot be told apart from a real command name by
+        // content — only by position. The Linux and Windows per-argument
+        // reads still match a CLI name that forms a whole argument (the
+        // `grep gemini` line above classifies there); only a name embedded
+        // inside a larger argument is invisible to them.
+        XCTAssertNil(classifyCommands(["vim ~/notes/claude"]))
+        XCTAssertNil(classifyCommands(["tail -f /var/log/copilot"]))
+        XCTAssertNil(classifyCommands(["grep gemini README.md"]))
+        XCTAssertNil(classifyCommands(["rsync -a server:~/opencode/ shots/"]))
+        XCTAssertNil(classifyCommands(["node --max-old-space-size=4096 /opt/homebrew/bin/claude"]))
+        XCTAssertNil(classifyCommands(["echo my claude notes"]))
+        XCTAssertNil(classifyCommands(["cp /Users/me/My Shots/claude shots/ /tmp/"]))
+        // A wrapper that is not a known interpreter never opens a command
+        // position; the caller falls back to the historical default.
+        XCTAssertNil(classifyCommands(["sudo /opt/bin/claude"]))
     }
 
     func testClassifyCommandsMatchesWholeTokenNamesOnly() {
@@ -61,28 +101,6 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertNil(classifyCommands([]))
         // Uppercase basenames still match: tokens are lowercased first.
         XCTAssertEqual(classifyCommands(["/Applications/CLAUDE"]), .claude)
-    }
-
-    func testClassifyCommandsIgnoresCliLeafsInsideArguments() {
-        // `ps -o command=` joins argv with spaces and carries no argument
-        // boundaries, so a CLI leaf that can only have come from inside an
-        // argument must not classify; Linux and Windows read per-argument
-        // argv and are immune to these.
-        XCTAssertNil(classifyCommands(["echo my claude notes"]))
-        XCTAssertNil(classifyCommands(["cp /Users/me/My Shots/claude shots/ /tmp/"]))
-        XCTAssertNil(classifyCommands(["grep claude README.md"]))
-        XCTAssertNil(classifyCommands(["tail -f logs/claude"]))
-        XCTAssertNil(classifyCommands(["vim notes about gemini here"]))
-        // Command-name positions still classify: argv[0] ...
-        XCTAssertEqual(classifyCommands(["claude --model x"]), .claude)
-        XCTAssertEqual(classifyCommands(["copilot --help"]), .plainPath)
-        // ... and the token after a known interpreter, chained ones included.
-        XCTAssertEqual(classifyCommands(["node /opt/bin/claude"]), .claude)
-        XCTAssertEqual(classifyCommands(["python3 /opt/bin/aider --model x"]), .plainPath)
-        XCTAssertEqual(classifyCommands(["env node /opt/bin/gemini"]), .atPath)
-        // A wrapper that is not a known interpreter leaves the position
-        // unclassified; the caller falls back to the historical default.
-        XCTAssertNil(classifyCommands(["sudo /opt/bin/claude"]))
     }
 
     // MARK: - injectionTarget

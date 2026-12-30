@@ -515,7 +515,52 @@ assert_contains "ahk missing: names the popup text" "MISSING fatal: hotshot-capt
 assert_contains "ahk missing: still reports the emitted event" "ok      app.launched" "$out"
 
 # ==============================================================================
-# 22. Recovery verification names events each platform actually emits
+# 22. A table row marked `Log line` must quote text a platform source writes
+
+fixture log-line-quoted
+cat >"$RB/a.md" <<'EOF'
+| `app.launched` (info) | started | - |
+| Log line `no terminal tracked` | nowhere to inject | focus a terminal |
+Prose can mention `Log line` mid-sentence and quote `text no source writes`.
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/Sources/InjectionCoordinator.swift" <<'EOF'
+    detail: "clipboard image detected but no terminal tracked"))
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "log line quoted: exit 0" 0 "$rc"
+assert_contains "log line quoted: literal found in a source accepted" "ok      log line: no terminal tracked" "$out"
+assert_not_contains "log line quoted: prose mention outside a table row is not checked" "text no source writes" "$out"
+assert_eq "log line quoted: exactly one log line reported" 1 "$(grep -c '^ok      log line: ' <<<"$out")"
+
+# ==============================================================================
+# 23. A `Log line` row quoting text no source writes fails the check
+
+fixture log-line-missing
+cat >"$RB/a.md" <<'EOF'
+| `app.launched` (info) | started | - |
+| Log line `cannot determine tty ... defaulting to bracketed format` | stale row | - |
+EOF
+cat >"$SRC/Sources/Diagnostics.swift" <<'EOF'
+    case appLaunched = "app.launched"
+EOF
+cat >"$SRC/Tests/InjectorTests.swift" <<'EOF'
+    XCTAssertEqual(detail, "cannot determine tty ... defaulting to bracketed format")
+EOF
+
+out="$(run_guard "$RB" "$SRC")"
+rc=$?
+assert_eq "log line missing: exit 1" 1 "$rc"
+assert_contains "log line missing: names the stale literal" "MISSING log line: cannot determine tty ... defaulting to bracketed format" "$out"
+assert_contains "log line missing: still reports the emitted event" "ok      app.launched" "$out"
+assert_eq "log line missing: a test-only occurrence does not count, exactly one log line MISSING" 1 "$(grep -c '^MISSING log line: ' <<<"$out")"
+
+# ==============================================================================
+# 24. Recovery verification names events each platform actually emits
 
 RUNBOOK="$(cd "$(dirname "$GUARD")/.." && pwd)/runbooks/injection-failure.md"
 verify="$(sed -n '/^### Linux and Windows$/,/^## 4\. /p' "$RUNBOOK")"

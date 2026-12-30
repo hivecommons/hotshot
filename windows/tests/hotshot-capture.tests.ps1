@@ -502,7 +502,7 @@ Describe 'Show-HotshotFailureNotification' {
             $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
         }
 
-        (Get-Content -LiteralPath $script:NotifyLogFile) | Should -Be 'hotshot [WARN] notify.user_failed: RuntimeException'
+        (Get-Content -LiteralPath $script:NotifyLogFile) | Should -Match '^\S+ run=\d{8}-\d{6}-\d+ hotshot \[WARN\] notify\.user_failed: RuntimeException$'
     }
 
     It 'adds the fallback exception message only with HOTSHOT_VERBOSE_LOGGING=1 (issue #494)' {
@@ -628,7 +628,7 @@ Describe 'Write-HotshotDiagnostic' {
             -WarningVariable w -WarningAction SilentlyContinue
 
         "$($w[0])" | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=False'
-        (Get-Content -LiteralPath $script:LogFile) | Should -Be 'hotshot [WARN] injection.focus_lost: SetForegroundWindow=False'
+        (Get-Content -LiteralPath $script:LogFile) | Should -Match '^\S+ run=\d{8}-\d{6}-\d+ hotshot \[WARN\] injection\.focus_lost: SetForegroundWindow=False$'
     }
 }
 
@@ -911,7 +911,7 @@ Describe 'Invoke-HotshotInjection' {
             -SetForeground { $true } -GetForeground { [IntPtr]42 } -SendKeys { } -Sleep { } `
             -WarningVariable w -WarningAction SilentlyContinue
 
-        (Get-Content -LiteralPath $script:SuiteLogFile -Tail 1) | Should -Be 'hotshot [INFO] injection.typed'
+        (Get-Content -LiteralPath $script:SuiteLogFile -Tail 1) | Should -Match '^\S+ run=\d{8}-\d{6}-\d+ hotshot \[INFO\] injection\.typed$'
         $w | Should -BeNullOrEmpty
     }
 

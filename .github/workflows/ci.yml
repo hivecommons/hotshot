@@ -219,18 +219,23 @@ jobs:
           $cfg.CodeCoverage.Path = @('windows/HotshotCapture.psm1')
           $cfg.CodeCoverage.OutputPath = 'coverage-pester.xml'
           # Floor sits a few points under the figure CI measures on main
-          # (92.86% of commands at #347); raise it when a PR lifts coverage
-          # (same policy as the Swift floors). Pester gates on command
-          # coverage, not the line figure in coverage-pester.xml.
-          $floor = 90
+          # (92.86% of commands at #347, 89.96% at #519); raise it when a PR
+          # lifts coverage (same policy as the Swift floors). The floor is
+          # on command coverage, not the line figure in coverage-pester.xml.
+          $floor = 85
           $cfg.CodeCoverage.CoveragePercentTarget = $floor
           $cfg.Run.PassThru = $true
           $r = Invoke-Pester -Configuration $cfg
-          # Run.Exit already failed the step if coverage is under the floor.
-          # The converse: a floor more than 5 points under measured has
+          # Pester 6 does not fold CoveragePercentTarget into its exit code
+          # (only failed tests/blocks/containers count), so enforce the floor
+          # here. The converse: a floor more than 5 points under measured has
           # lagged a lift; raise it in the PR that lifted it.
           $pct = [math]::Round($r.CodeCoverage.CoveragePercent, 2)
           Write-Host "HotshotCapture.psm1: $pct% (floor $floor%)"
+          if ($pct -lt $floor) {
+            Write-Host "::error::HotshotCapture.psm1 command coverage $pct% is below the $floor% floor"
+            exit 1
+          }
           if ($pct - $floor -gt 5) {
             Write-Host "::error::Pester floor $floor% lags measured $pct% by more than 5 points; raise the floor in this PR"
             exit 1

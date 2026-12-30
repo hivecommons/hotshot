@@ -470,7 +470,7 @@ Describe 'Show-HotshotFailureNotification' {
             $script:Warnings = $w } | Should -Not -Throw
 
         $script:Warnings.Count | Should -Be 1
-        "$($script:Warnings[0])" | Should -Be 'hotshot [WARN] notify.user_failed: no desktop'
+        "$($script:Warnings[0])" | Should -Be 'hotshot [WARN] notify.user_failed: RuntimeException'
     }
 
     It 'mirrors the notify.user_failed warning to the local log (issue #414)' {
@@ -484,7 +484,20 @@ Describe 'Show-HotshotFailureNotification' {
             $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
         }
 
-        (Get-Content -LiteralPath $script:NotifyLogFile) | Should -Be 'hotshot [WARN] notify.user_failed: no desktop'
+        (Get-Content -LiteralPath $script:NotifyLogFile) | Should -Be 'hotshot [WARN] notify.user_failed: RuntimeException'
+    }
+
+    It 'adds the fallback exception message only with HOTSHOT_VERBOSE_LOGGING=1 (issue #494)' {
+        $env:HOTSHOT_VERBOSE_LOGGING = '1'
+        try {
+            Show-HotshotFailureNotification -Message 'capture failed' `
+                -ShowToast { param($m) throw 'no WinRT projection' } `
+                -ShowFallback { param($m) throw 'no desktop' } -WarningVariable w -WarningAction SilentlyContinue
+        } finally {
+            $env:HOTSHOT_VERBOSE_LOGGING = $null
+        }
+
+        "$($w[0])" | Should -Be 'hotshot [WARN] notify.user_failed: RuntimeException: no desktop'
     }
 }
 
@@ -954,7 +967,30 @@ Describe 'Invoke-HotshotInjection' {
             $script:Warnings = $w } | Should -Not -Throw
 
         $script:Calls | Should -Be @('info:hotshot [INFO] injection.typed', 'foreground:42', 'sleep')
-        "$($script:Warnings)" | Should -Be 'hotshot [WARN] injection.sendkeys_failed: access denied'
+        "$($script:Warnings)" | Should -Be 'hotshot [WARN] injection.sendkeys_failed: RuntimeException; keystroke_parse=False'
+    }
+
+    It 'labels a SendKeys keystroke-parse rejection with keystroke_parse=True (issue #494)' {
+        $fakes = $script:Fakes.Clone()
+        $fakes.SendKeys = { param($k) throw [System.ArgumentException]::new('SendKeys string is invalid: {[}') }
+        Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
+            @fakes -WarningVariable w -WarningAction SilentlyContinue
+
+        "$w" | Should -Be 'hotshot [WARN] injection.sendkeys_failed: ArgumentException; keystroke_parse=True'
+    }
+
+    It 'adds the SendKeys exception message only with HOTSHOT_VERBOSE_LOGGING=1 (issue #494)' {
+        $fakes = $script:Fakes.Clone()
+        $fakes.SendKeys = { param($k) throw 'access denied' }
+        $env:HOTSHOT_VERBOSE_LOGGING = '1'
+        try {
+            Invoke-HotshotInjection -Text '[C:\Shots\a.png] ' -TerminalHandle $script:Hwnd -ShotPath 'C:\Shots\a.png' `
+                @fakes -WarningVariable w -WarningAction SilentlyContinue
+        } finally {
+            $env:HOTSHOT_VERBOSE_LOGGING = $null
+        }
+
+        "$w" | Should -Be 'hotshot [WARN] injection.sendkeys_failed: RuntimeException; keystroke_parse=False: access denied'
     }
 
     It 'skips typing with injection.focus_lost when SetForegroundWindow is refused' {

@@ -88,6 +88,16 @@ public func diagnosticLine(
 public enum DiagnosticEvent: String, CaseIterable {
     case appLaunched = "app.launched"
 
+    /// The daily check found a release newer than the running build.
+    case updateAvailable = "update.available"
+    case updateCheckFailed = "update.check_failed"
+    /// The user confirmed an update from the menu.
+    case updateStarted = "update.started"
+    /// The new version is running; this copy quits next.
+    case updateInstalled = "update.installed"
+    /// The update stopped; the previous version keeps running.
+    case updateFailed = "update.failed"
+
     case targetSeeded = "target.seeded"
     case targetFoundRunning = "target.found_running"
     case targetChanged = "target.changed"

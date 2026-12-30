@@ -92,6 +92,41 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             })
     }()
 
+    /// Read once at launch: an update can replace the file while this copy
+    /// is still running.
+    let executablePath = Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? ""
+
+    lazy var updateController: UpdateController = {
+        UpdateController(
+            build: runningVersion(stamped: HOTSHOT_BUILD_VERSION, executablePath: executablePath),
+            method: detectInstallMethod(
+                executablePath: executablePath,
+                applicationsDirectories: ["/Applications", NSHomeDirectory() + "/Applications"],
+                isRoot: geteuid() == 0,
+                isWritable: FileManager.default.isWritableFile(atPath:)),
+            isEnabled: { [unowned self] in self.checkForUpdates },
+            fetch: { completion in
+                fetchLatestRelease { result in DispatchQueue.main.async { completion(result) } }
+            },
+            effects: UpdateController.Effects(
+                hasDeveloperTools: developerToolsInstalled,
+                ask: { [unowned self] prompt in self.ask(prompt) },
+                openPage: { [unowned self] url in self.workspace.open(url) },
+                install: { [unowned self] release, method, progress in
+                    try self.install(release, method: method, progress: progress)
+                },
+                pauseWatchers: { [unowned self] in
+                    self.stopWatchingScreenshots()
+                    self.stopWatchingClipboard()
+                },
+                resumeWatchers: { [unowned self] in self.startEnabledWatchers() },
+                quit: { NSApplication.shared.terminate(nil) }),
+            diagnostic: { [unowned self] event, severity, detail in
+                self.diag(event.rawValue, severity: severity, detail: detail)
+            },
+            onChange: { [unowned self] in self.rebuildMenu() })
+    }()
+
     @UserDefault(PREF_AUTO_FOCUS, defaultValue: true)
     var autoFocus: Bool
 
@@ -107,10 +142,14 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @UserDefault(PREF_CLIPBOARD_WATCH, defaultValue: true)
     var clipboardWatch: Bool
 
+    @UserDefault(PREF_CHECK_FOR_UPDATES, defaultValue: true)
+    var checkForUpdates: Bool
+
     var menuPrefs: MenuPrefs {
         MenuPrefs(
             autoFocus: autoFocus, autoReturn: autoReturn, notifications: notifications,
-            autoWatch: autoWatch, clipboardWatch: clipboardWatch)
+            autoWatch: autoWatch, clipboardWatch: clipboardWatch,
+            checkForUpdates: checkForUpdates)
     }
 
     var screenshotDirIsOverridden: Bool {
@@ -198,16 +237,28 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         diag("app.launched", path: screenshotDir, detail: "version \(HOTSHOT_BUILD_VERSION)")
 
+        startEnabledWatchers()
+        Timer.scheduledTimer(
+            withTimeInterval: WATCH_DIRECTORY_RECONCILE_SECONDS, repeats: true
+        ) { [weak self] _ in
+            self?.screenshotWatcher.reconcileDirectory()
+        }
+
+        updateController.checkIfDue()
+        Timer.scheduledTimer(
+            withTimeInterval: UPDATE_CHECK_POLL_SECONDS, repeats: true
+        ) { [weak self] _ in
+            self?.updateController.checkIfDue()
+        }
+        confirmLaunch(version: updateController.build)
+    }
+
+    func startEnabledWatchers() {
         if autoWatch {
             startWatchingScreenshots()
         }
         if clipboardWatch {
             startWatchingClipboard()
-        }
-        Timer.scheduledTimer(
-            withTimeInterval: WATCH_DIRECTORY_RECONCILE_SECONDS, repeats: true
-        ) { [weak self] _ in
-            self?.screenshotWatcher.reconcileDirectory()
         }
     }
 
@@ -242,7 +293,8 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = MenuModel.makeMenu(
             items: MenuModel.items(
                 prefs: menuPrefs, screenshotDir: screenshotDir,
-                screenshotDirIsOverridden: screenshotDirIsOverridden))
+                screenshotDirIsOverridden: screenshotDirIsOverridden,
+                version: updateController.build, update: updateController.status))
         menu.delegate = self
         statusItem.menu = menu
         updateTargetLabel()
@@ -265,6 +317,11 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func toggleClipboardWatch() { applyToggle(.toggleClipboardWatch) }
 
+    @objc func toggleUpdateCheck() {
+        applyToggle(.toggleUpdateCheck)
+        updateController.checkIfDue()
+    }
+
     lazy var watcherControls: WatcherControls = {
         WatcherControls(
             startScreenshots: { [unowned self] in self.startWatchingScreenshots() },
@@ -286,6 +343,57 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func injectClipboardNow() {
         injectionCoordinator.injectClipboardNow()
+    }
+
+    // MARK: - Updates
+
+    @objc func installUpdate() { updateController.installUpdate() }
+
+    /// Show an update question or message; true when the user picked its
+    /// first button.
+    func ask(_ prompt: UpdatePrompt) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.text
+        for button in prompt.buttons { alert.addButton(withTitle: button) }
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func install(
+        _ release: ReleaseVersion, method: InstallMethod, progress: @escaping (UpdateStage) -> Void
+    ) throws {
+        let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
+        let runner = try CommandRunner(logURL: library.appendingPathComponent("Logs/Hotshot/update.log"))
+        try Updater(
+            workDirectory: library.appendingPathComponent("Application Support/Hotshot/update"),
+            run: runner.run,
+            launch: { [unowned self] target, environment in
+                switch target {
+                case .app(let url): return try self.launchApp(url, environment: environment)
+                case .binary(let url): return try launchBinary(url, environment: environment)
+                }
+            },
+            progress: progress
+        ).update(to: release, method: method)
+    }
+
+    /// Start a second copy of the app through macOS, the way Finder does, so
+    /// it gets its own permissions. Not for the main thread: it waits.
+    func launchApp(_ url: URL, environment: [String: String]) throws -> LaunchedCopy {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = false
+        configuration.environment = environment
+        let done = DispatchSemaphore(value: 0)
+        var opened: Result<NSRunningApplication, Error> = .failure(CocoaError(.featureUnsupported))
+        workspace.openApplication(at: url, configuration: configuration) { app, error in
+            if let app { opened = .success(app) } else if let error { opened = .failure(error) }
+            done.signal()
+        }
+        done.wait()
+        let copy = try opened.get()
+        return LaunchedCopy(isRunning: { !copy.isTerminated }, stop: { copy.forceTerminate() })
     }
 
     // MARK: - Clipboard Watcher

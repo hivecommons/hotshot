@@ -10,12 +10,15 @@ import XCTest
 final class MenuModelTests: XCTestCase {
     private let allOff = MenuPrefs(
         autoFocus: false, autoReturn: false, notifications: false, autoWatch: false,
-        clipboardWatch: false)
+        clipboardWatch: false, checkForUpdates: false)
 
     private func items(
-        _ prefs: MenuPrefs, dir: String = "~/Desktop", overridden: Bool = true
+        _ prefs: MenuPrefs, dir: String = "~/Desktop", overridden: Bool = true,
+        update: UpdateStatus = .available(ReleaseVersion(tag: "v0.4.0")!)
     ) -> [MenuModel.Item] {
-        MenuModel.items(prefs: prefs, screenshotDir: dir, screenshotDirIsOverridden: overridden)
+        MenuModel.items(
+            prefs: prefs, screenshotDir: dir, screenshotDirIsOverridden: overridden,
+            version: "0.3.1-30-gbfeae15", update: update)
     }
 
     private func item(_ action: MenuAction, in items: [MenuModel.Item]) -> MenuModel.Item? {
@@ -37,6 +40,7 @@ final class MenuModelTests: XCTestCase {
                 "Show notifications",
                 "Auto-inject new screenshots (⌘⇧3/4)",
                 "Auto-inject from clipboard (⌃⌘⇧3/4)",
+                "Check for updates",
                 "---",
                 "Inject last screenshot",
                 "Inject clipboard image (Ctrl-V)",
@@ -44,8 +48,34 @@ final class MenuModelTests: XCTestCase {
                 "Change screenshot folder\u{2026}",
                 "Use macOS default folder",
                 "---",
+                "Update to v0.4.0\u{2026}",
+                "Hotshot v0.3.1-30-gbfeae15",
+                "---",
                 "Quit Hotshot",
             ])
+    }
+
+    func testVersionLineIsAlwaysShownAndCannotBeClicked() {
+        for update in [UpdateStatus.none, .updating(ReleaseVersion(tag: "v0.4.0")!, .building)] {
+            let line = items(allOff, update: update).first { $0.title == "Hotshot v0.3.1-30-gbfeae15" }
+            XCTAssertEqual(line?.isEnabled, false)
+            XCTAssertNil(line?.action)
+        }
+        XCTAssertEqual(MenuModel.versionTitle("dev"), "Hotshot dev")
+    }
+
+    func testUpdateItemShowsOnlyWhenThereIsANewerRelease() {
+        let menu = items(allOff, update: .none)
+        XCTAssertNil(item(.installUpdate, in: menu))
+        XCTAssertFalse(menu.contains { $0.title.contains("Updat") })
+    }
+
+    func testProgressReplacesTheUpdateItem() {
+        let menu = items(allOff, update: .updating(ReleaseVersion(tag: "v0.4.0")!, .downloading))
+        XCTAssertNil(item(.installUpdate, in: menu))
+        let line = menu.first { $0.title == "Updating to v0.4.0: downloading\u{2026}" }
+        XCTAssertEqual(line?.isEnabled, false)
+        XCTAssertNil(line?.action)
     }
 
     func testEveryActionAppearsExactlyOnce() {
@@ -89,7 +119,7 @@ final class MenuModelTests: XCTestCase {
         let menu = items(allOff)
         for action in [
             MenuAction.toggleAutoFocus, .toggleAutoReturn, .toggleNotifications, .toggleAutoWatch,
-            .toggleClipboardWatch,
+            .toggleClipboardWatch, .toggleUpdateCheck,
         ] {
             XCTAssertEqual(item(action, in: menu)?.isOn, false, "\(action)")
         }
@@ -102,6 +132,7 @@ final class MenuModelTests: XCTestCase {
             (.toggleNotifications, \.notifications),
             (.toggleAutoWatch, \.autoWatch),
             (.toggleClipboardWatch, \.clipboardWatch),
+            (.toggleUpdateCheck, \.checkForUpdates),
         ]
         for (onAction, keyPath) in toggles {
             var prefs = allOff
@@ -117,7 +148,7 @@ final class MenuModelTests: XCTestCase {
 
     func testNonToggleItemsHaveNoCheckmarkAndOnlyQuitHasKeyEquivalent() {
         let menu = items(allOff)
-        for action in [MenuAction.injectLastScreenshot, .injectClipboardNow, .chooseScreenshotDir, .useDefaultScreenshotDir, .quit] {
+        for action in [MenuAction.injectLastScreenshot, .injectClipboardNow, .chooseScreenshotDir, .useDefaultScreenshotDir, .installUpdate, .quit] {
             XCTAssertNil(item(action, in: menu)?.isOn, "\(action)")
             XCTAssertEqual(item(action, in: menu)?.isEnabled, true, "\(action)")
         }
@@ -130,7 +161,7 @@ final class MenuModelTests: XCTestCase {
         XCTAssertTrue(separator.isSeparator)
         XCTAssertNil(separator.action)
         XCTAssertNil(separator.isOn)
-        XCTAssertEqual(items(allOff).filter(\.isSeparator).count, 4)
+        XCTAssertEqual(items(allOff).filter(\.isSeparator).count, 5)
     }
 
     // MARK: - targetTitle
@@ -147,6 +178,7 @@ final class MenuModelTests: XCTestCase {
             (.toggleAutoFocus, \.autoFocus),
             (.toggleAutoReturn, \.autoReturn),
             (.toggleNotifications, \.notifications),
+            (.toggleUpdateCheck, \.checkForUpdates),
         ]
         for (action, keyPath) in cases {
             var expectedOn = allOff
@@ -195,8 +227,8 @@ final class MenuModelTests: XCTestCase {
     func testNonToggleActionsLeavePrefsAndWatchersAlone() {
         let prefs = MenuPrefs(
             autoFocus: true, autoReturn: false, notifications: true, autoWatch: false,
-            clipboardWatch: true)
-        for action in [MenuAction.injectLastScreenshot, .injectClipboardNow, .chooseScreenshotDir, .useDefaultScreenshotDir, .quit] {
+            clipboardWatch: true, checkForUpdates: true)
+        for action in [MenuAction.injectLastScreenshot, .injectClipboardNow, .chooseScreenshotDir, .useDefaultScreenshotDir, .installUpdate, .quit] {
             XCTAssertEqual(
                 MenuModel.toggle(action, prefs: prefs),
                 MenuModel.ToggleResult(prefs: prefs, command: nil), "\(action)")
@@ -219,10 +251,12 @@ final class MenuModelTests: XCTestCase {
                 "toggleNotifications",
                 "toggleAutoWatch",
                 "toggleClipboardWatch",
+                "toggleUpdateCheck",
                 "injectLastScreenshot",
                 "injectClipboardNow",
                 "chooseScreenshotDir",
                 "useDefaultScreenshotDir",
+                "installUpdate",
                 "terminate:",
             ])
     }
@@ -232,7 +266,7 @@ final class MenuModelTests: XCTestCase {
     func testPrefKeysPersistUnderTheirUserDefaultKeys() {
         XCTAssertEqual(
             PrefKey.allCases.map(\.defaultsKey),
-            [PREF_AUTO_FOCUS, PREF_AUTO_RETURN, PREF_NOTIFICATIONS, PREF_AUTO_WATCH, PREF_CLIPBOARD_WATCH])
+            [PREF_AUTO_FOCUS, PREF_AUTO_RETURN, PREF_NOTIFICATIONS, PREF_AUTO_WATCH, PREF_CLIPBOARD_WATCH, PREF_CHECK_FOR_UPDATES])
         XCTAssertEqual(Set(PrefKey.allCases.map(\.defaultsKey)).count, PrefKey.allCases.count)
     }
 
@@ -245,6 +279,7 @@ final class MenuModelTests: XCTestCase {
             case .notifications: prefs.notifications = true
             case .autoWatch: prefs.autoWatch = true
             case .clipboardWatch: prefs.clipboardWatch = true
+            case .checkForUpdates: prefs.checkForUpdates = true
             }
             XCTAssertEqual(PrefKey.allCases.filter { prefs[$0] }, [key])
         }
@@ -259,7 +294,7 @@ final class MenuModelTests: XCTestCase {
     func testChangedPrefsListsEveryDifferenceInOrder() {
         let allOn = MenuPrefs(
             autoFocus: true, autoReturn: true, notifications: true, autoWatch: true,
-            clipboardWatch: true)
+            clipboardWatch: true, checkForUpdates: true)
         XCTAssertEqual(MenuModel.changedPrefs(from: allOff, to: allOn), PrefKey.allCases)
         XCTAssertEqual(MenuModel.changedPrefs(from: allOn, to: allOff), PrefKey.allCases)
     }
@@ -306,6 +341,7 @@ final class MenuModelTests: XCTestCase {
             (.toggleNotifications, .notifications),
             (.toggleAutoWatch, .autoWatch),
             (.toggleClipboardWatch, .clipboardWatch),
+            (.toggleUpdateCheck, .checkForUpdates),
         ]
         for (action, key) in cases {
             let next = apply(action, allOff)
@@ -339,7 +375,7 @@ final class MenuModelTests: XCTestCase {
     }
 
     func testApplyToggleIgnoresNonToggleActions() {
-        for action in [MenuAction.injectLastScreenshot, .injectClipboardNow, .chooseScreenshotDir, .useDefaultScreenshotDir, .quit] {
+        for action in [MenuAction.injectLastScreenshot, .injectClipboardNow, .chooseScreenshotDir, .useDefaultScreenshotDir, .installUpdate, .quit] {
             XCTAssertEqual(apply(action, allOff), allOff, "\(action)")
             XCTAssertTrue(persisted.isEmpty, "\(action)")
             XCTAssertEqual(watcherCalls, [], "\(action)")

@@ -32,7 +32,8 @@ body:
     attributes:
       label: hotshot version
       description: |
-        Homebrew: run `brew list --versions hotshot`. Source build (including the Linux and Windows scripts):
+        macOS: it is at the bottom of the hotshot menu. Older versions do not show it; for Homebrew,
+        run `brew list --versions hotshot`. Source build (including the Linux and Windows scripts):
         run `git describe --tags --always` in the clone you built or installed from.
       placeholder: "hotshot 0.1.0 / v0.1.0-3-g90479e1"
     validations:

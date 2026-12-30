@@ -5,11 +5,14 @@ public let PREF_AUTO_RETURN = "hotshotAutoReturn"
 public let PREF_NOTIFICATIONS = "hotshotNotifications"
 public let PREF_AUTO_WATCH = "hotshotAutoWatch"
 public let PREF_CLIPBOARD_WATCH = "hotshotClipboardWatch"
+public let PREF_CHECK_FOR_UPDATES = "hotshotCheckForUpdates"
+public let PREF_LAST_UPDATE_CHECK = "hotshotLastUpdateCheck"
+public let PREF_LATEST_RELEASE = "hotshotLatestRelease"
 public let PREF_SCREENSHOT_DIR = "hotshotScreenshotDir"
 
 /// Backs a `Bool` property with a `UserDefaults` value stored under `key`,
 /// falling back to `defaultValue` when the key has never been set.
-/// Collapses the five near-identical get/set pairs in `HotshotApp` into
+/// Collapses the near-identical get/set pairs in `HotshotApp` into
 /// one-line declarations.
 @propertyWrapper
 public struct UserDefault {

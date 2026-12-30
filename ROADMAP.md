@@ -17,6 +17,9 @@ the macOS app, Linux script, and Windows helper.
 - A per-user Windows MSI attached to releases from v0.3.0, and release automation that
   tags and publishes from the CHANGELOG.
 
+- The macOS menu shows the running version and offers an update when a newer
+  release is out (#541).
+
 ## Near term
 
 1. **Package distribution:** keep the current install paths working — Homebrew

@@ -23,9 +23,16 @@
 # path or its install hint; for AutoHotkey the first quoted literal is that
 # text, because interpolation only starts at its closing quote.
 #
+# A runbook table row whose first cell is marked `Log line `<text>`` quotes
+# free-form log text (neither an event name nor a fatal message), so that text
+# must appear in the platform sources too, or an operator greps for a line the
+# binaries never write — the drift that left a pre-`terminal.tty_unknown` row
+# behind in runbooks/injection-failure.md. The marker is opt-in, so rows that
+# name events or fatal messages are unaffected.
+#
 # Prints one `ok`/`MISSING` line per runbook event and per fatal message, one
-# `MISSING` line per emitted event no runbook names, and exits 1 if any are
-# missing.
+# `MISSING` line per emitted event no runbook names, one `ok`/`MISSING` line
+# per log-line literal a runbook row marks, and exits 1 if any are missing.
 #
 # Usage: bash scripts/runbook-events.sh [RUNBOOK_DIR SOURCE_DIR...]
 #   (defaults: runbooks Sources linux windows, relative to the repo root)
@@ -157,5 +164,28 @@ while IFS= read -r message; do
         status=1
     fi
 done <<<"$(fatal_messages "${SOURCE_DIRS[@]}")"
+
+# Plain log-line literals: a table row whose first cell is marked
+# `Log line `<text>`` quotes free-form text the binaries write, not a dotted
+# event name and not a fatal message, so no check above covers it — the
+# `terminal.tty_unknown` rename (#137) once left such a row matching a line
+# no build emits, and an operator's grep dead-ended. The marker is opt-in:
+# only rows that carry it are checked, and the quoted text must appear in a
+# platform source (test directories excluded as above), so a rename cannot
+# leave a dead row behind again.
+log_line_literals() {
+    grep -hoE '^[|][[:space:]]*Log line `[^`]+`' "$RUNBOOK_DIR"/*.md 2>/dev/null |
+        sed -E 's/^.*Log line `//; s/`$//'
+}
+while IFS= read -r literal; do
+    [ -n "$literal" ] || continue
+    if grep -rlF --include='*.swift' --include='*.sh' --include='*.ps1' --include='*.psm1' --include='*.ahk' \
+        --exclude-dir=Tests --exclude-dir=tests -- "$literal" "${SOURCE_DIRS[@]}" >/dev/null 2>&1; then
+        echo "ok      log line: $literal"
+    else
+        echo "MISSING log line: $literal (quoted in a runbook, written by no source)"
+        status=1
+    fi
+done <<<"$(log_line_literals)"
 
 exit "$status"

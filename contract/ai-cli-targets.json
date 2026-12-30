@@ -1,12 +1,13 @@
 {
   "version": 1,
   "description": "Cross-platform AI CLI detection contract. Swift (Sources/HotshotCore/TargetClassification.swift), bash (linux/hotshot-capture.sh classify_cli) and PowerShell (windows/HotshotCapture.psm1 Get-TargetCli) must all agree with this file; each test suite replays contract/ai-cli-fixtures.json against it.",
-  "match": "A CLI is recognised when the lowercase leaf name of a process name or argv token equals one of its names (path and, on Windows, .exe/.cmd/.bat/.ps1/.mjs/.js/.cjs extensions stripped). Substrings never match.",
+  "match": "A CLI is recognised when the lowercase leaf name of a process name or argv token equals one of its names (path and, on Windows, .exe/.cmd/.bat/.ps1/.mjs/.js/.cjs extensions stripped). Substrings never match. Linux and Windows read true argv tokens; macOS reads `ps -o command=` lines, which carry no argument boundaries, so there a name counts only where it can name a command: the first token of a command line, or the token directly after an interpreter (node, python, python3, env).",
   "kinds": {
-    "claude": { "typedText": "[<escaped path>] ", "names": ["claude", "claude-code"] },
+    "claude": { "typedText": "[<path>] ", "names": ["claude", "claude-code"] },
     "plain": { "typedText": "<escaped path>", "names": ["copilot", "aider", "opencode"] },
     "gemini": { "typedText": "@<escaped path>", "names": ["gemini"] }
   },
+  "typing": "The claude form types the path raw and refuses it when it contains shell command metacharacters; the plain and gemini forms backslash-escape the path on macOS and Linux and double-quote it on Windows. Every platform refuses paths containing control characters.",
   "tieBreak": {
     "rule": "If CLIs of two or more different kinds are in one tree the focused tab is unknown: resolve to 'plain', the one form every CLI accepts. A single kind resolves to itself.",
     "multiKindResult": "plain"

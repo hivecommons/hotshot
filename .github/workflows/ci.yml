@@ -219,10 +219,13 @@ jobs:
           $cfg.CodeCoverage.Path = @('windows/HotshotCapture.psm1')
           $cfg.CodeCoverage.OutputPath = 'coverage-pester.xml'
           # Floor sits a few points under the figure CI measures on main
-          # (92.86% of commands at #347, 89.96% at #519); raise it when a PR
-          # lifts coverage (same policy as the Swift floors). The floor is
-          # on command coverage, not the line figure in coverage-pester.xml.
-          $floor = 85
+          # (92.86% of commands at #347, 89.96% at #519, 90.08% at #524 —
+          # #523's telemetry change lifted the figure after #524 picked 85
+          # from the #519 measurement, tripping the lag guard below); raise
+          # it when a PR lifts coverage (same policy as the Swift floors).
+          # The floor is on command coverage, not the line figure in
+          # coverage-pester.xml.
+          $floor = 86
           $cfg.CodeCoverage.CoveragePercentTarget = $floor
           $cfg.Run.PassThru = $true
           $r = Invoke-Pester -Configuration $cfg

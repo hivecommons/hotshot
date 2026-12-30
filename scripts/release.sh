@@ -132,6 +132,29 @@ push_tag() { # $1 = tag, $2 = commit sha, $3 = version
     gh api "repos/$REPO/git/refs" -f ref="refs/tags/$1" -f sha="$tag_obj" || return 1
 }
 
+# A release created by the Windows MSI job's `gh release create --generate-notes`
+# fallback (it wins the race when the tag is pushed by hand before `cut` runs)
+# carries the generated "What's Changed" PR list instead of the CHANGELOG
+# section. Replace such a body with the section text; a body that is not
+# generated (a person edited it, or it already matches) is left alone.
+repair_generated_notes() { # $1 = tag, $2 = version
+    local body
+    if ! body="$(gh release view "$1" --repo "$REPO" --json body --jq .body 2>/dev/null)"; then
+        echo "could not read the $1 release body; leaving its notes alone" >&2
+        return 0
+    fi
+    case "$body" in
+        "## What's Changed"*) ;;
+        *) return 0 ;;
+    esac
+    section_body "$2" >"$WORK/repair-notes.md"
+    if ! gh release edit "$1" --repo "$REPO" --notes-file "$WORK/repair-notes.md"; then
+        echo "WARN: $1 has generated release notes and the repair failed; run 'gh release edit $1 --repo $REPO --notes-file <CHANGELOG section>' (runbooks/release-rollback.md, When a release did not cut)" >&2
+        return 0
+    fi
+    echo "replaced the generated release notes of $1 with its CHANGELOG section"
+}
+
 cmd_cut() {
     local version tag sha notes="$WORK/notes.md"
     require_released_section || return 0
@@ -140,6 +163,7 @@ cmd_cut() {
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
         if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
             echo "$tag is already tagged and released; nothing to cut"
+            repair_generated_notes "$tag" "$version"
             return 0
         fi
         # An earlier run pushed the tag but failed to publish the release:

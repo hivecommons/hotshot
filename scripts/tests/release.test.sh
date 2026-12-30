@@ -87,11 +87,22 @@ fi
 case "\$1 \$2" in
     "release view")
         if [ -e "$STATE/release-exists" ]; then
+            case "\$*" in
+                *"--json body"*)
+                    if [ -e "$STATE/body-fails" ]; then exit 1; fi
+                    if [ -e "$STATE/release-body" ]; then cat "$STATE/release-body"; else echo "curated notes"; fi
+                    exit 0
+                    ;;
+            esac
             echo "existing release"
             exit 0
         fi
         echo "release not found" >&2
         exit 1
+        ;;
+    "release edit")
+        if [ -e "$STATE/edit-fails" ]; then exit 1; fi
+        exit 0
         ;;
     "release create")
         touch "$STATE/release-exists"
@@ -293,6 +304,38 @@ assert_eq "cut (re-run): exit 0" "0" "$rc"
 assert_contains "cut (re-run): reports the existing tag" "already tagged and released" "$out"
 if grep -q "release create" "$LOG"; then check "cut (re-run): no second release created" 1; else check "cut (re-run): no second release created" 0; fi
 assert_eq "cut (re-run): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# a curated (not generated) body is left alone
+: >"$LOG"
+out="$(run_release "$PROJ" cut 2>&1)"
+if grep -q "release edit" "$LOG"; then check "cut (re-run): curated body not edited" 1; else check "cut (re-run): curated body not edited" 0; fi
+
+# generated notes get replaced by the CHANGELOG section
+printf "## What's Changed\n* a PR\n" >"$STATE/release-body"
+: >"$LOG"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (generated notes): exit 0" "0" "$rc"
+assert_contains "cut (generated notes): reports the repair" "replaced the generated release notes of v0.2.2" "$out"
+log="$(cat "$LOG")"
+assert_contains "cut (generated notes): release edited" "release edit v0.2.2" "$log"
+assert_contains "cut (generated notes): notes are the section body" "- released fix one" "$log"
+
+# a failed repair warns but does not fail the run
+touch "$STATE/edit-fails"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (repair fails): exit 0" "0" "$rc"
+assert_contains "cut (repair fails): points at the runbook" "WARN: v0.2.2 has generated release notes" "$out"
+rm "$STATE/edit-fails"
+
+# an unreadable body is left alone
+touch "$STATE/body-fails"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (body unreadable): exit 0" "0" "$rc"
+assert_contains "cut (body unreadable): says so" "could not read the v0.2.2 release body" "$out"
+rm "$STATE/body-fails" "$STATE/release-body"
 
 # ==============================================================================
 # cut: a pushed tag whose release is missing gets its release published

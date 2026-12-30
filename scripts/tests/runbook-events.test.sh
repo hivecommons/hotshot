@@ -570,6 +570,29 @@ assert_not_contains "verify: Linux and Windows are not told to wait for watcher 
 assert_not_contains "verify: Linux and Windows are not told to wait for pasteboard events" 'pasteboard.loaded' "$verify"
 
 # ==============================================================================
+# 25. The informational-events intro assigns injection.typed per platform
+
+RUNBOOK="$(cd "$(dirname "$GUARD")/.." && pwd)/runbooks/injection-failure.md"
+intro="$(sed -n '/^### Informational events$/,/^| Event /p' "$RUNBOOK")"
+assert_not_contains "intro: macOS is not told it emits every event below" 'macOS emits all of the events below' "$intro"
+assert_contains "intro: still names the Linux/Windows-only event" '`injection.typed`' "$intro"
+assert_contains "intro: names the iTerm2 typing counterpart" '`injection.iterm2`' "$intro"
+assert_contains "intro: names the Ctrl-V paste counterpart" '`injection.ctrl_v`' "$intro"
+assert_contains "intro: says generic-terminal typing logs no attempt event" 'no attempt event at all' "$intro"
+
+# ==============================================================================
+# 26. The platform READMEs claim macOS parity only for terminal.cli_detected
+
+README_DIR="$(cd "$(dirname "$GUARD")/.." && pwd)"
+for platform in linux windows; do
+    readme="$README_DIR/$platform/README.md"
+    logging="$(sed -n '/^## Logging$/,/^## /p' "$readme" | tr '\n' ' ')"
+    assert_contains "$platform README: Logging still names both INFO events" '`injection.typed`' "$logging"
+    assert_not_contains "$platform README: no macOS-parity claim for the attempt event" "matching the macOS app's informational events" "$logging"
+    assert_contains "$platform README: the attempt event is named as Linux/Windows-only" 'no macOS counterpart' "$logging"
+done
+
+# ==============================================================================
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

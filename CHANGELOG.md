@@ -14,6 +14,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Changed
 
+- Tests: the nine live-watch `ScreenshotWatcherTests` no longer each block on the production 1.5s `WATCH_DEBOUNCE_SECONDS` — `ScreenshotWatcher` takes its debounce interval as an initializer parameter (the default stays the constant, so app behavior is unchanged) and the tests arm a 0.05s interval, cutting `swift test` on macOS from ~15.8s to ~2s while still running the real `DispatchSource` → debounce-timer → check pipeline (#529).
 - `claude-code` is recognized as the Claude Code CLI on macOS and Linux, as it already was on Windows; Windows additionally now matches that name as a process name (`claude-code.exe`), not only as a command-line token (#480). (The macOS multi-CLI plain-path tie-break this PR's contract also states shipped separately — see the #481 entry under Fixed.)
 
 ### Fixed

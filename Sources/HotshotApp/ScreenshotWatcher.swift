@@ -13,6 +13,12 @@ public final class ScreenshotWatcher {
     private let diagnostic: Diagnostic
     private let visibilityDate: (String) -> Date?
     private let listFiles: (String) throws -> Set<String>
+    /// Debounce interval for the timer armed in `handleDirectoryChange`.
+    /// Injectable so the live-watch tests can run the real timer pipeline
+    /// without waiting the production 1.5s; the app constructs the watcher
+    /// without an override, so the default is the app's behavior. Internal
+    /// (not private) so the tests can pin that default.
+    let debounceSeconds: TimeInterval
     private var source: DispatchSourceFileSystemObject?
     private var debounceTimer: DispatchSourceTimer?
     private var lastSeen: Set<String> = []
@@ -44,13 +50,15 @@ public final class ScreenshotWatcher {
         verboseDiagnostics: @escaping () -> Bool,
         diagnostic: @escaping Diagnostic,
         visibilityDate: @escaping (String) -> Date? = fileVisibilityDate(atPath:),
-        listFiles: @escaping (String) throws -> Set<String> = listScreenshotFiles(in:)
+        listFiles: @escaping (String) throws -> Set<String> = listScreenshotFiles(in:),
+        debounceSeconds: TimeInterval = WATCH_DEBOUNCE_SECONDS
     ) {
         self.screenshotDirectory = screenshotDirectory
         self.verboseDiagnostics = verboseDiagnostics
         self.diagnostic = diagnostic
         self.visibilityDate = visibilityDate
         self.listFiles = listFiles
+        self.debounceSeconds = debounceSeconds
     }
 
     deinit { teardown() }
@@ -181,7 +189,7 @@ public final class ScreenshotWatcher {
         }
         debounceTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.main)
-        timer.schedule(deadline: .now() + WATCH_DEBOUNCE_SECONDS)
+        timer.schedule(deadline: .now() + debounceSeconds)
         timer.setEventHandler { [weak self] in
             self?.checkForNewScreenshots()
         }

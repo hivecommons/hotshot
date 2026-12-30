@@ -267,7 +267,7 @@ final class TerminalInjectorTests: XCTestCase {
         XCTAssertEqual(loadedPaths, [screenshot], "the pasteboard is loaded before the script runs")
         let failure = events.first { $0.event == "applescript.error" }
         XCTAssertEqual(failure?.severity, .error)
-        XCTAssertEqual(failure?.detail, "-1743 not authorized")
+        XCTAssertEqual(failure?.detail, "-1743 not authorized, script=injection")
         XCTAssertNil(failure?.path)
     }
 
@@ -278,7 +278,7 @@ final class TerminalInjectorTests: XCTestCase {
 
         let failure = events.first { $0.event == "applescript.unavailable" }
         XCTAssertEqual(failure?.severity, .error)
-        XCTAssertNil(failure?.detail)
+        XCTAssertEqual(failure?.detail, "script=injection")
         XCTAssertFalse(eventNames.contains("applescript.error"))
     }
 
@@ -378,7 +378,28 @@ final class TerminalInjectorTests: XCTestCase {
 
         XCTAssertEqual(injector.sendCtrlV(terminalBundleID: terminal, terminalName: nil), .failed)
 
-        XCTAssertEqual(events.first { $0.event == "applescript.error" }?.detail, "System Events denied")
+        XCTAssertEqual(
+            events.first { $0.event == "applescript.error" }?.detail, "System Events denied, script=injection")
+    }
+
+    func testFocusFailureIsLabelledAsTheFocusScript() {
+        let injector = makeInjector(outcome: { _ in .failure("code=-600 application not running") })
+
+        injector.focusTerminal(bundleID: terminal)
+
+        XCTAssertEqual(eventNames, ["applescript.error"])
+        XCTAssertEqual(events.first?.severity, .error)
+        XCTAssertEqual(events.first?.detail, "code=-600 application not running, script=focus")
+    }
+
+    func testNotificationFailureIsLabelledAsTheNotifyScript() {
+        let injector = makeInjector(notificationsEnabled: true, outcome: { _ in .unavailable })
+
+        injector.showNotification(title: "Hotshot", body: "body")
+
+        XCTAssertEqual(eventNames, ["applescript.unavailable"])
+        XCTAssertEqual(events.first?.severity, .error)
+        XCTAssertEqual(events.first?.detail, "script=notify")
     }
 
     func testIsInjectedIsTrueOnlyForTheInjectedResult() {
@@ -500,7 +521,7 @@ final class TerminalInjectorTests: XCTestCase {
         if case .success = outcome {
             XCTFail("unparseable source must not succeed: \(outcome)")
         }
-        XCTAssertFalse(makeRealInjector().runAppleScript("this is not AppleScript (("))
+        XCTAssertFalse(makeRealInjector().runAppleScript("this is not AppleScript ((", purpose: .injection))
     }
 
     func testDefaultRunnerReturnsTheScriptResultOnSuccess() {
@@ -508,7 +529,7 @@ final class TerminalInjectorTests: XCTestCase {
         // runner without an Automation prompt and exercises the success
         // mapping (`result.stringValue`) that the mocked runners bypass.
         XCTAssertEqual(TerminalInjector.appleScriptRunner("return \"ttys003\""), .success("ttys003"))
-        XCTAssertTrue(makeRealInjector().runAppleScript("return \"ttys003\""))
+        XCTAssertTrue(makeRealInjector().runAppleScript("return \"ttys003\"", purpose: .injection))
     }
 
     func testDefaultRunnerReportsARuntimeErrorAsFailure() {

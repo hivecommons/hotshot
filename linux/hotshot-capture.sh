@@ -79,8 +79,12 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # #77): normal diagnostics never include screenshot directory paths,
 # filenames, or clipboard contents. Set HOTSHOT_VERBOSE_LOGGING=1 to include
 # them for local debugging; this stays local-only, no remote/telemetry flow.
+# Set when a non-fatal injection or clipboard warning was logged, so the
+# end-of-run notification does not report plain success (#506).
+RUN_WARNED=0
 log_event() { # $1 = severity (INFO|WARN|ERROR), $2 = event, $3 = optional detail
     local line
+    case "$1:$2" in WARN:injection.* | WARN:clipboard.*) RUN_WARNED=1 ;; esac
     line="hotshot [$1] $2${3:+: $3}"
     echo "$line" >&2
     append_log "$line"
@@ -497,5 +501,9 @@ if [ "$DO_TYPE" = 1 ]; then
     fi
 fi
 
-have notify-send && notify-send "hotshot" "Screenshot captured (CLI: $CLI)"
+if [ "$RUN_WARNED" = 1 ]; then
+    have notify-send && notify-send "hotshot" "Screenshot saved, but typing or the clipboard failed (CLI: $CLI); see the hotshot log"
+else
+    have notify-send && notify-send "hotshot" "Screenshot captured (CLI: $CLI)"
+fi
 echo "$SHOT_PATH"

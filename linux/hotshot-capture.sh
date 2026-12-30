@@ -127,6 +127,15 @@ redact() {
     fi
 }
 
+# HOTSHOT_LOG_MAX_BYTES must be a positive integer: a non-numeric value would
+# make the size test in append_log fail on every line and silently disable the
+# cap. Validate once here (parity with windows/HotshotCapture.psm1) and fall
+# back to the default, naming the variable and the accepted form.
+if ! [[ "$HOTSHOT_LOG_MAX_BYTES" =~ ^[0-9]+$ ]] || [[ "$HOTSHOT_LOG_MAX_BYTES" =~ ^0+$ ]]; then
+    HOTSHOT_LOG_MAX_BYTES=65536
+    log_event WARN config.invalid_log_max_bytes "HOTSHOT_LOG_MAX_BYTES must be a positive integer (digits only, for example 65536); using 65536"
+fi
+
 # --- argument parsing (after the helpers so a bad option is mirrored) --------
 while [ $# -gt 0 ]; do
     case "$1" in

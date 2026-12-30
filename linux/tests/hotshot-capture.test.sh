@@ -900,6 +900,20 @@ check "e2e log cap: log trimmed to half the cap" $ok
 assert_eq "e2e log cap: newest bytes kept" \
     "$(printf '%s\n' "$grim_msg" | tail -c 10)" "$(cat "$CAPTRIM")"
 
+# A non-numeric or zero HOTSHOT_LOG_MAX_BYTES is reported once and replaced by
+# the 65536 default instead of silently disabling the cap.
+for badcap in "not-a-number" "0"; do
+    CAPBAD="$TMP/capbad.log"
+    rm -f "$CAPBAD"
+    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$CAPBAD" HOTSHOT_LOG_MAX_BYTES="$badcap" \
+        WAYLAND_DISPLAY=wayland-1 PATH="$NOGRIM:/usr/bin:/bin" \
+        HOTSHOT_DIR="$TMP/wshots" bash "$SCRIPT" --full >/dev/null 2>&1
+    grep -q "hotshot \[WARN\] config.invalid_log_max_bytes: HOTSHOT_LOG_MAX_BYTES must be a positive integer" "$CAPBAD"
+    check "e2e log cap: invalid value '$badcap' logs a WARN naming the variable" $?
+    grep -q "using 65536" "$CAPBAD"
+    check "e2e log cap: invalid value '$badcap' falls back to 65536" $?
+done
+
 # wtype missing -> ydotool fallback types the text. The stub is a ydotool
 # older than 1.0.4: no --escape in its option list, and an unknown long
 # option is rejected the way v0.1.8 does (exit 2, nothing typed), so the

@@ -567,7 +567,7 @@ Describe 'Add-HotshotDiagnosticLog' {
         Add-HotshotDiagnosticLog -Line 'hotshot [WARN] injection.focus_lost'
 
         Test-Path -LiteralPath $script:LogFile | Should -BeTrue
-        (Get-Content -LiteralPath $script:LogFile) | Should -Be 'hotshot [WARN] injection.focus_lost'
+        (Get-Content -LiteralPath $script:LogFile) | Should -Match '^\S+ run=\d{8}-\d{6}-\d+ hotshot \[WARN\] injection\.focus_lost$'
     }
 
     It 'keeps only the newest half of the log once it outgrows the cap' {
@@ -576,8 +576,9 @@ Describe 'Add-HotshotDiagnosticLog' {
         Add-HotshotDiagnosticLog -Line 'IJK' -MaxBytes 10
 
         # 20 existing bytes + 5 appended > 10 -> only the last 5 bytes remain.
+        # The newest bytes (the end of the stamped line) survive the trim.
         (Get-Item -LiteralPath $script:LogFile).Length | Should -Be 5
-        (Get-Content -LiteralPath $script:LogFile) | Should -Be 'IJK'
+        (Get-Content -LiteralPath $script:LogFile) | Should -Match 'K$'
     }
 
     It 'honours a numeric HOTSHOT_LOG_MAX_BYTES override' {

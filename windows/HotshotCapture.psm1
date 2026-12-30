@@ -256,8 +256,13 @@ function Show-HotshotFailureNotification {
             # must never replace the fatal error the user needs. Routed through
             # Write-HotshotDiagnostic so it is mirrored to the local log like
             # every other diagnostic (#414), even though the fatal line itself
-            # is already mirrored by Fail.
-            Write-HotshotDiagnostic -Severity WARN -Event 'notify.user_failed' -Detail $_
+            # is already mirrored by Fail. The raw ErrorRecord is unbounded, so
+            # only the exception type is logged unless HOTSHOT_VERBOSE_LOGGING=1
+            # (#77, #494), the same shape as clipboard.rewrite_failed (#477).
+            $notifyError = $_.Exception.GetBaseException()
+            $detail = $notifyError.GetType().Name
+            if (Get-HotshotVerboseLogging) { $detail = "${detail}: $($notifyError.Message)" }
+            Write-HotshotDiagnostic -Severity WARN -Event 'notify.user_failed' -Detail $detail
         }
     }
 }
@@ -494,7 +499,17 @@ function Invoke-HotshotInjection {
         try {
             & $SendKeys $escaped
         } catch {
-            Write-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail "$_"
+            # The raw ErrorRecord can echo material built from the screenshot
+            # path (a SendKeys parse error names the offending token), so only
+            # a bounded summary is logged unless HOTSHOT_VERBOSE_LOGGING=1
+            # (#77, #494), the same shape as clipboard.rewrite_failed (#477):
+            # the exception type, plus whether the escaped keystroke string
+            # itself was rejected (an ArgumentException from SendKeys) as a
+            # stable boolean.
+            $sendkeysError = $_.Exception.GetBaseException()
+            $detail = "$($sendkeysError.GetType().Name); keystroke_parse=$($sendkeysError -is [System.ArgumentException])"
+            if ($verboseLogging) { $detail = "${detail}: $($sendkeysError.Message)" }
+            Write-HotshotDiagnostic -Severity WARN -Event 'injection.sendkeys_failed' -Detail $detail
         }
     } else {
         Write-HotshotDiagnostic -Severity WARN -Event 'injection.no_foreground_terminal'

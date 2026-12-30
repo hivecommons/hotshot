@@ -82,7 +82,17 @@ public final class TerminalInjector {
         guard let script = NSAppleScript(source: source) else { return .unavailable }
         var error: NSDictionary?
         let result = script.executeAndReturnError(&error)
-        if let err = error { return .failure("\(err)") }
+        if let err = error {
+            // The raw dictionary quotes script fragments and names the target
+            // application, which normal diagnostics must not carry (#77, #493):
+            // keep only the error number and its classification unless verbose
+            // diagnostics were requested, like ClipboardWatcher's write errors.
+            return .failure(
+                appleScriptErrorDetail(
+                    number: err[NSAppleScript.errorNumber] as? Int,
+                    verbose: verboseDiagnosticsEnabled(),
+                    fullDetail: "\(err)"))
+        }
         return .success(result.stringValue)
     }
 

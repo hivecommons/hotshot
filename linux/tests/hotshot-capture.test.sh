@@ -78,6 +78,7 @@ assert_eq "file_uri: controls cannot add URI list entries"  \
 eval "$(extract_fn shell_escape)"
 eval "$(extract_fn has_control_chars)"
 eval "$(extract_fn has_shell_metachars)"
+eval "$(extract_fn typed_text)"
 eval "$(extract_fn default_pictures_dir)"
 eval "$(extract_fn normalize_shot_dir)"
 eval "$(extract_fn have)"
@@ -143,6 +144,36 @@ check "has_shell_metachars: space and parens are not in the set" $?
 for mc in '$' '`' ';' '|' '&' '<' '>' '!'; do
     has_shell_metachars "/home/u/a${mc}b/hotshot-1.png"
     check "has_shell_metachars: '$mc' -> yes" $?
+done
+
+# ==============================================================================
+# typed_text against the shared typing/refusal fixtures
+# ==============================================================================
+# contract/typed-text-fixtures.json pins the typing and refusal rules the
+# macOS app (HotshotCore.typedScreenshotText), this script (typed_text) and
+# the Windows module (Get-HotshotTypedText) each implement: the same path
+# and CLI kind must type the same text, or refuse (type nothing), on all
+# three. A null expectation comes back from jq as the empty string, which is
+# exactly what typed_text echoes for a refusal.
+TYPED_FIXTURES="$(cd "$(dirname "$SCRIPT")/.." && pwd)/contract/typed-text-fixtures.json"
+typed_fixture_count="$(jq '.cases | length' "$TYPED_FIXTURES")"
+check "typed-text fixtures: file has cases" "$([ "${typed_fixture_count:-0}" -gt 0 ] && echo 0 || echo 1)"
+# A kind added to the contract without a typed-text fixture case would be
+# silently untested on every platform, so every kind (and the unknown
+# fallback the contract's noMatch names) must appear in a fixture case.
+TYPED_TARGETS="$(cd "$(dirname "$SCRIPT")/.." && pwd)/contract/ai-cli-targets.json"
+while IFS= read -r typed_kind; do
+    ok=1
+    jq -e --arg k "$typed_kind" '[.cases[].cli] | any(. == $k)' "$TYPED_FIXTURES" >/dev/null && ok=0
+    check "typed-text fixtures: kind '$typed_kind' appears in a fixture case" "$ok"
+done < <(jq -r '.kinds | keys[]' "$TYPED_TARGETS"; echo unknown)
+for ((i = 0; i < typed_fixture_count; i++)); do
+    fx_name="$(jq -r ".cases[$i].name" "$TYPED_FIXTURES")"
+    fx_path="$(jq -r ".cases[$i].path" "$TYPED_FIXTURES")"
+    fx_cli="$(jq -r ".cases[$i].cli" "$TYPED_FIXTURES")"
+    fx_expect="$(jq -r ".cases[$i].expect.linux // empty" "$TYPED_FIXTURES")"
+    fx_got="$(typed_text "$fx_path" "$fx_cli")"
+    assert_eq "typed-text fixture: $fx_name" "$fx_expect" "$fx_got"
 done
 
 # ==============================================================================

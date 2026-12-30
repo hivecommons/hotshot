@@ -26,7 +26,11 @@ lives in [`contract/ai-cli-targets.json`](contract/ai-cli-targets.json) —
 recognized names, the typed-text form per CLI kind, and the multi-CLI
 tie-break — with golden process-tree fixtures in
 [`contract/ai-cli-fixtures.json`](contract/ai-cli-fixtures.json) that the
-Swift, Linux and Pester suites all replay; this table is only a summary of it.
+Swift, Linux and Pester suites all replay, and the typing/refusal rules
+(which path each CLI kind accepts, how it is escaped or quoted, and which
+characters cause a refusal) pinned the same way in
+[`contract/typed-text-fixtures.json`](contract/typed-text-fixtures.json);
+this table is only a summary of it.
 
 | | macOS | Linux | Windows |
 |---|---|---|---|

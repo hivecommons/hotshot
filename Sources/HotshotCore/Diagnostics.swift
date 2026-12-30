@@ -128,6 +128,9 @@ public enum DiagnosticEvent: String, CaseIterable {
     case watcherStaleSkipped = "watcher.stale_skipped"
 
     case terminalTTYUnknown = "terminal.tty_unknown"
+    /// The AppleScript that reads the target terminal's tty failed (detail is the
+    /// redacted error classification); `terminal.tty_unknown` follows.
+    case terminalTTYFetchFailed = "terminal.tty_fetch_failed"
     case terminalCLIDetected = "terminal.cli_detected"
     /// `ps` could not be launched to list the target tty's processes, so CLI
     /// detection fell back to the bracketed default. Same name as the Linux event.

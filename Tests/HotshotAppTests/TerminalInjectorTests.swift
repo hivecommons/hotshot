@@ -118,6 +118,20 @@ final class TerminalInjectorTests: XCTestCase {
         XCTAssertEqual(events.map { $0.event }, [])
     }
 
+    func testDetectTargetCLILogsWhyTheTTYFetchFailed() {
+        let failed = makeInjector(outcome: { _ in .failure("code=-1743 automation permission denied") })
+        XCTAssertEqual(failed.detectTargetCLI(terminalBundleID: terminal), .claude)
+        XCTAssertEqual(eventNames, ["terminal.tty_fetch_failed"])
+        XCTAssertEqual(events.first?.severity, .warn)
+        XCTAssertEqual(events.first?.detail, "code=-1743 automation permission denied")
+    }
+
+    func testDetectTargetCLILogsWhenTheTTYScriptCannotCompile() {
+        let injector = makeInjector(outcome: { _ in .unavailable })
+        XCTAssertEqual(injector.detectTargetCLI(terminalBundleID: terminal), .claude)
+        XCTAssertEqual(eventNames, ["terminal.tty_fetch_failed"])
+    }
+
     func testCommandsOnUnknownTTYAreEmpty() {
         XCTAssertEqual(makeInjector().commands(onTTY: "ttys-does-not-exist"), [])
     }

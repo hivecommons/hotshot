@@ -9,10 +9,12 @@ public enum MenuAction: Equatable, CaseIterable {
     case toggleNotifications
     case toggleAutoWatch
     case toggleClipboardWatch
+    case toggleUpdateCheck
     case injectLastScreenshot
     case injectClipboardNow
     case chooseScreenshotDir
     case useDefaultScreenshotDir
+    case installUpdate
     case quit
 
     /// Objective-C selector name of the handler: an `@objc` method on the
@@ -26,22 +28,25 @@ public enum MenuAction: Equatable, CaseIterable {
         case .toggleNotifications: return "toggleNotifications"
         case .toggleAutoWatch: return "toggleAutoWatch"
         case .toggleClipboardWatch: return "toggleClipboardWatch"
+        case .toggleUpdateCheck: return "toggleUpdateCheck"
         case .injectLastScreenshot: return "injectLastScreenshot"
         case .injectClipboardNow: return "injectClipboardNow"
         case .chooseScreenshotDir: return "chooseScreenshotDir"
         case .useDefaultScreenshotDir: return "useDefaultScreenshotDir"
+        case .installUpdate: return "installUpdate"
         case .quit: return "terminate:"
         }
     }
 }
 
-/// One of the five boolean preferences behind the menu checkmarks.
+/// One of the six boolean preferences behind the menu checkmarks.
 public enum PrefKey: Equatable, CaseIterable {
     case autoFocus
     case autoReturn
     case notifications
     case autoWatch
     case clipboardWatch
+    case checkForUpdates
 
     /// The `UserDefaults` key the pref is persisted under.
     public var defaultsKey: String {
@@ -51,11 +56,12 @@ public enum PrefKey: Equatable, CaseIterable {
         case .notifications: return PREF_NOTIFICATIONS
         case .autoWatch: return PREF_AUTO_WATCH
         case .clipboardWatch: return PREF_CLIPBOARD_WATCH
+        case .checkForUpdates: return PREF_CHECK_FOR_UPDATES
         }
     }
 }
 
-/// Snapshot of the five boolean `@UserDefault` preferences the menu shows
+/// Snapshot of the six boolean `@UserDefault` preferences the menu shows
 /// as checkmarks.
 public struct MenuPrefs: Equatable {
     public var autoFocus: Bool
@@ -63,15 +69,18 @@ public struct MenuPrefs: Equatable {
     public var notifications: Bool
     public var autoWatch: Bool
     public var clipboardWatch: Bool
+    public var checkForUpdates: Bool
 
     public init(
-        autoFocus: Bool, autoReturn: Bool, notifications: Bool, autoWatch: Bool, clipboardWatch: Bool
+        autoFocus: Bool, autoReturn: Bool, notifications: Bool, autoWatch: Bool, clipboardWatch: Bool,
+        checkForUpdates: Bool
     ) {
         self.autoFocus = autoFocus
         self.autoReturn = autoReturn
         self.notifications = notifications
         self.autoWatch = autoWatch
         self.clipboardWatch = clipboardWatch
+        self.checkForUpdates = checkForUpdates
     }
 }
 
@@ -84,6 +93,7 @@ extension MenuPrefs {
         case .notifications: return notifications
         case .autoWatch: return autoWatch
         case .clipboardWatch: return clipboardWatch
+        case .checkForUpdates: return checkForUpdates
         }
     }
 }
@@ -176,10 +186,12 @@ public enum MenuModel {
         public static let separator = Item(title: "", action: nil, isSeparator: true)
     }
 
-    /// The full status-bar menu, top to bottom: 2 labels, 5 pref toggles,
-    /// 2 inject actions, the folder picker and Quit, with separators.
+    /// The full status-bar menu, top to bottom: 2 labels, 6 pref toggles,
+    /// 2 inject actions, the folder picker, the update item (only when there
+    /// is something to say), the running version and Quit, with separators.
     public static func items(
-        prefs: MenuPrefs, screenshotDir: String, screenshotDirIsOverridden: Bool = false
+        prefs: MenuPrefs, screenshotDir: String, screenshotDirIsOverridden: Bool = false,
+        version: String = HOTSHOT_BUILD_VERSION, update: UpdateStatus = .none
     ) -> [Item] {
         [
             Item(title: initialTargetTitle, action: nil, tag: targetItemTag),
@@ -200,6 +212,7 @@ public enum MenuModel {
             Item(
                 title: "Auto-inject from clipboard (⌃⌘⇧3/4)", action: .toggleClipboardWatch,
                 isOn: prefs.clipboardWatch),
+            Item(title: "Check for updates", action: .toggleUpdateCheck, isOn: prefs.checkForUpdates),
             .separator,
             Item(title: "Inject last screenshot", action: .injectLastScreenshot),
             Item(title: "Inject clipboard image (Ctrl-V)", action: .injectClipboardNow),
@@ -208,10 +221,34 @@ public enum MenuModel {
         ]
         + (screenshotDirIsOverridden
             ? [Item(title: "Use macOS default folder", action: .useDefaultScreenshotDir)] : [])
+        + [.separator] + updateItems(update)
         + [
+            Item(title: versionTitle(version), action: nil, isEnabled: false),
             .separator,
             Item(title: "Quit Hotshot", action: .quit, keyEquivalent: "q"),
         ]
+    }
+
+    /// The item above the version line: an offer while a newer release is
+    /// available, progress while it is being installed, otherwise nothing.
+    static func updateItems(_ update: UpdateStatus) -> [Item] {
+        switch update {
+        case .none:
+            return []
+        case .available(let release):
+            return [Item(title: "Update to \(release.tag)\u{2026}", action: .installUpdate)]
+        case .updating(let release, let stage):
+            return [
+                Item(
+                    title: "Updating to \(release.tag): \(stage.menuText)\u{2026}", action: nil,
+                    isEnabled: false)
+            ]
+        }
+    }
+
+    /// Title of the version line, for example `Hotshot v0.3.1`.
+    public static func versionTitle(_ version: String) -> String {
+        "Hotshot \(displayVersion(version))"
     }
 
     /// Title of the "Save to" item for a screenshot folder.
@@ -259,8 +296,11 @@ public enum MenuModel {
             next.clipboardWatch.toggle()
             return ToggleResult(
                 prefs: next, command: next.clipboardWatch ? .startClipboard : .stopClipboard)
+        case .toggleUpdateCheck:
+            next.checkForUpdates.toggle()
+            return ToggleResult(prefs: next, command: nil)
         case .injectLastScreenshot, .injectClipboardNow, .chooseScreenshotDir, .useDefaultScreenshotDir,
-            .quit:
+            .installUpdate, .quit:
             return ToggleResult(prefs: prefs, command: nil)
         }
     }

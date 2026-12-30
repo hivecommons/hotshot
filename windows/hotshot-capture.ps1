@@ -22,6 +22,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Per-run token for the shared capture log (see Add-HotshotDiagnosticLog).
+$env:HOTSHOT_RUN_ID = '{0:yyyyMMdd-HHmmss}-{1}' -f (Get-Date), $PID
 Import-Module (Join-Path $PSScriptRoot 'HotshotCapture.psm1') -Force
 
 function Fail([string]$msg) {

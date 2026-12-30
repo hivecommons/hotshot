@@ -299,6 +299,10 @@ function Add-HotshotDiagnosticLog {
     if (-not $PSBoundParameters.ContainsKey('MaxBytes') -and $env:HOTSHOT_LOG_MAX_BYTES -match '^\d+$') {
         $MaxBytes = [int]$env:HOTSHOT_LOG_MAX_BYTES
     }
+    # Lines from concurrent hotkey runs share one file; hotshot-capture.ps1
+    # sets HOTSHOT_RUN_ID (timestamp plus pid) so every mirrored line carries
+    # a `run=<token>` prefix and can be attributed to its capture.
+    if ($env:HOTSHOT_RUN_ID) { $Line = "run=$($env:HOTSHOT_RUN_ID) $Line" }
     try {
         $dir = Split-Path -Parent $path
         if ($dir) { [System.IO.Directory]::CreateDirectory($dir) | Out-Null }

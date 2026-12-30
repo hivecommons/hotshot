@@ -612,6 +612,21 @@ Describe 'Add-HotshotDiagnosticLog' {
     }
 }
 
+Describe 'Add-HotshotDiagnosticLog run token' {
+    It 'prefixes the mirrored line with run=<HOTSHOT_RUN_ID> when set' {
+        $file = Join-Path $TestDrive ('run-' + [guid]::NewGuid() + '.log')
+        $env:HOTSHOT_LOG_FILE = $file
+        $env:HOTSHOT_RUN_ID = '20260101-101010-4242'
+        try {
+            Add-HotshotDiagnosticLog -Line 'hotshot [INFO] terminal.cli_detected: cli=claude'
+        } finally {
+            Remove-Item Env:\HOTSHOT_RUN_ID -ErrorAction SilentlyContinue
+            $env:HOTSHOT_LOG_FILE = $script:SuiteLogFile
+        }
+        (Get-Content -LiteralPath $file) | Should -Be 'run=20260101-101010-4242 hotshot [INFO] terminal.cli_detected: cli=claude'
+    }
+}
+
 Describe 'Write-HotshotDiagnostic' {
     BeforeEach {
         $script:LogFile = Join-Path $TestDrive ('mirror-' + [guid]::NewGuid() + '.log')

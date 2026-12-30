@@ -16,6 +16,8 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Fixed
 
+- Linux/Windows: every line mirrored into the shared capture log now starts with a `run=<timestamp>-<pid>` token, so lines from concurrent hotkey runs can be grouped and dated; the runbook explains how to read it (#517).
+- macOS: an `applescript.error` or `applescript.unavailable` line now ends with `script=injection`, `script=focus` or `script=notify`, so a failed terminal activation or notification is no longer mistaken for an injection failure; the runbook row is updated (#518).
 - CI: the Label Helper workflow now checks that the commenter has triage permission or higher before a `/help-wanted`, `/good-first-issue` or `/hacktober-fest` comment adds its label; previously any GitHub account could label any issue or PR. The reply-only `/kind` and `/area` validation stays open to everyone (#514).
 - Linux: the end-of-run notification no longer says "Screenshot captured" when an injection or clipboard warning was logged; it now says the screenshot was saved but typing or the clipboard failed and points at the hotshot log. Warning events and fatal `die` notifications are unchanged (#506).
 - macOS: `terminal.cli_detected` now logs `cli=unknown` when no known CLI was found (or the tty was unknown) instead of `cli=claude`, matching Linux and Windows; the typed format is unchanged, and the runbook row documents it (#501).

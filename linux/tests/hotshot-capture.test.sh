@@ -264,6 +264,16 @@ assert_eq "log_event: omits colon for empty detail" \
 grep -qx "hotshot \[WARN\] injection.tool_missing: install 'xdotool'" "$HOTSHOT_LOG_FILE"
 check "log_event: mirrors the formatted line to the local log" $?
 
+# With a run token set, every mirrored line is prefixed with it (#517).
+RUN_ID="20260101-101010-4242"
+rm -f "$HOTSHOT_LOG_FILE"
+log_event INFO terminal.cli_detected "cli=claude" 2>/dev/null
+assert_eq "log_event: mirrored line carries the run token" \
+    "run=20260101-101010-4242 hotshot [INFO] terminal.cli_detected: cli=claude" \
+    "$(cat "$HOTSHOT_LOG_FILE")"
+RUN_ID=""
+rm -f "$HOTSHOT_LOG_FILE"
+
 # append_log: best-effort sink; a hotkey launch has no stderr destination.
 rm -rf "$TMP/logdir"
 HOTSHOT_LOG_FILE="$TMP/logdir/nested/capture.log"
@@ -486,7 +496,7 @@ assert_eq "unknown option: exit code 2" "2" "$rc"
 case "$out" in *"unknown option '--bogus'"*) check "unknown option: message names the flag" 0 ;; *) check "unknown option: message names the flag" 1 ;; esac
 # Issue #414: a hotkey launch has no readable stderr, so the fatal line must
 # also be mirrored to the local log.
-grep -qx "hotshot: unknown option '--bogus' (try --help)" "$HOTSHOT_LOG_FILE"
+grep -qx "run=[0-9]*-[0-9]*-[0-9]* hotshot: unknown option '--bogus' (try --help)" "$HOTSHOT_LOG_FILE"
 check "unknown option: fatal line is mirrored to the local log" $?
 
 out="$(BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" bash "$SCRIPT" --help 2>&1)"
@@ -1758,7 +1768,7 @@ rc=$?
 assert_eq "e2e notify die: exit 1" "1" "$rc"
 assert_eq "e2e notify die: notification carries the die reason" \
     "hotshot capture cancelled or maim failed" "$(cat "$NOTIFYLOG")"
-grep -qx "hotshot: capture cancelled or maim failed" "$HOTSHOT_LOG_FILE"
+grep -qx "run=[0-9]*-[0-9]*-[0-9]* hotshot: capture cancelled or maim failed" "$HOTSHOT_LOG_FILE"
 check "e2e notify die: fatal message mirrored to the local log" $?
 
 # normalize_shot_dir

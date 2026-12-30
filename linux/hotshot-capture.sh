@@ -27,6 +27,10 @@ set -u
 # best-effort, into a per-user log that survives the run. Override the location
 # with HOTSHOT_LOG_FILE and the cap with HOTSHOT_LOG_MAX_BYTES. Like every
 # other diagnostic (#77) this stays local-only: no exporter, no network flow.
+# Per-run token (timestamp plus pid): every line this run mirrors into the
+# shared log is prefixed with it, so interleaved runs can be told apart and
+# dated. Not sensitive, so it is not covered by the #77 redaction.
+RUN_ID="$(date +%Y%m%d-%H%M%S 2>/dev/null)-$$"
 HOTSHOT_LOG_FILE="${HOTSHOT_LOG_FILE:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/hotshot/capture.log}"
 HOTSHOT_LOG_MAX_BYTES="${HOTSHOT_LOG_MAX_BYTES:-65536}"
 
@@ -101,7 +105,7 @@ append_log() { # $1 = pre-formatted diagnostic line
     if [ "$dir" != "$file" ]; then
         mkdir -p "$dir" 2>/dev/null || return 0
     fi
-    printf '%s\n' "$1" >>"$file" 2>/dev/null || return 0
+    printf '%s%s\n' "${RUN_ID:+run=$RUN_ID }" "$1" >>"$file" 2>/dev/null || return 0
     size="$(wc -c <"$file" 2>/dev/null)" || return 0
     if [ "${size:-0}" -gt "$HOTSHOT_LOG_MAX_BYTES" ]; then
         tmp="$file.tmp.$$"

@@ -267,7 +267,7 @@ final class TerminalInjectorTests: XCTestCase {
         XCTAssertEqual(loadedPaths, [screenshot], "the pasteboard is loaded before the script runs")
         let failure = events.first { $0.event == "applescript.error" }
         XCTAssertEqual(failure?.severity, .error)
-        XCTAssertEqual(failure?.detail, "-1743 not authorized")
+        XCTAssertEqual(failure?.detail, "-1743 not authorized, script=injection")
         XCTAssertNil(failure?.path)
     }
 
@@ -278,7 +278,7 @@ final class TerminalInjectorTests: XCTestCase {
 
         let failure = events.first { $0.event == "applescript.unavailable" }
         XCTAssertEqual(failure?.severity, .error)
-        XCTAssertNil(failure?.detail)
+        XCTAssertEqual(failure?.detail, "script=injection")
         XCTAssertFalse(eventNames.contains("applescript.error"))
     }
 
@@ -378,7 +378,29 @@ final class TerminalInjectorTests: XCTestCase {
 
         XCTAssertEqual(injector.sendCtrlV(terminalBundleID: terminal, terminalName: nil), .failed)
 
-        XCTAssertEqual(events.first { $0.event == "applescript.error" }?.detail, "System Events denied")
+        XCTAssertEqual(events.first { $0.event == "applescript.error" }?.detail, "System Events denied, script=injection")
+    }
+
+    func testFocusFailureIsLabelledAsTheFocusScript() {
+        let injector = makeInjector(outcome: { _ in .failure("code=-600 application not running") })
+
+        injector.focusTerminal(bundleID: terminal)
+
+        XCTAssertEqual(
+            events.first { $0.event == "applescript.error" }?.detail,
+            "code=-600 application not running, script=focus")
+    }
+
+    func testNotificationFailureIsLabelledAsTheNotifyScript() {
+        let injector = makeInjector(
+            notificationsEnabled: true,
+            outcome: { _ in .failure("code=-1743 automation permission denied") })
+
+        injector.showNotification(title: "Hotshot", body: "x")
+
+        XCTAssertEqual(
+            events.first { $0.event == "applescript.error" }?.detail,
+            "code=-1743 automation permission denied, script=notify")
     }
 
     func testIsInjectedIsTrueOnlyForTheInjectedResult() {

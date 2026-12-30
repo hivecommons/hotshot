@@ -229,7 +229,7 @@ public final class TerminalInjector {
                 body: "Terminal did not come to the front \u{2014} nothing typed; screenshot saved and on the clipboard")
             return .refused
         }
-        return report(outcome) ? .injected : .failed
+        return report(outcome, script: "injection") ? .injected : .failed
     }
 
     public func focusTerminal(bundleID: String) {
@@ -238,16 +238,18 @@ public final class TerminalInjector {
                 activate
             end tell
             """
-        runAppleScript(script)
+        runAppleScript(script, script: "focus")
     }
 
+    /// `script` labels which AppleScript this is (`injection`, `focus` or
+    /// `notify`) so a failure line says which one failed.
     @discardableResult
-    func runAppleScript(_ source: String) -> Bool {
-        report(scriptRunner(source))
+    func runAppleScript(_ source: String, script: String = "injection") -> Bool {
+        report(scriptRunner(source), script: script)
     }
 
     /// Log a `ScriptOutcome` and map it onto the injector's success Bool.
-    private func report(_ outcome: ScriptOutcome) -> Bool {
+    private func report(_ outcome: ScriptOutcome, script: String) -> Bool {
         switch outcome {
         case .success(let value):
             if verboseDiagnostics() {
@@ -255,16 +257,16 @@ public final class TerminalInjector {
             }
             return true
         case .failure(let detail):
-            diagnostic("applescript.error", .error, nil, nil, detail)
+            diagnostic("applescript.error", .error, nil, nil, "\(detail), script=\(script)")
             return false
         case .unavailable:
-            diagnostic("applescript.unavailable", .error, nil, nil, nil)
+            diagnostic("applescript.unavailable", .error, nil, nil, "script=\(script)")
             return false
         }
     }
 
     public func showNotification(title: String, body: String) {
         guard notificationsEnabled() else { return }
-        runAppleScript(notificationScript(title: title, body: body))
+        runAppleScript(notificationScript(title: title, body: body), script: "notify")
     }
 }

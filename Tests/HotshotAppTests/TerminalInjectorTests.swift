@@ -204,7 +204,9 @@ final class TerminalInjectorTests: XCTestCase {
         XCTAssertEqual(
             scripts.last,
             iterm2InjectionScript(text: "[\(screenshot)] ", autoReturn: false, autoFocus: false))
-        XCTAssertEqual(eventNames, ["injection.iterm2"], "a failed tty query is not an AppleScript error")
+        XCTAssertEqual(
+            eventNames, ["terminal.tty_fetch_failed", "injection.iterm2"],
+            "a failed tty query is logged as its own event, not an AppleScript error")
     }
 
     func testInjectPathFallsBackToClaudeWhenTTYIsEmpty() {

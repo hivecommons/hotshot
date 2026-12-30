@@ -82,7 +82,7 @@ if [ "${1:-}" = "--install" ]; then
         sleep 1
     fi
     rm -rf "/Applications/$APP_NAME.app"
-    cp -r "$APP_BUNDLE" /Applications/
+    cp -R "$APP_BUNDLE" /Applications/
     open "/Applications/$APP_NAME.app"
     echo "Installed and relaunched /Applications/$APP_NAME.app"
 else
@@ -90,7 +90,7 @@ else
     echo "  $0 --install"
     echo ""
     echo "Or manually:"
-    echo "  cp -r $APP_BUNDLE /Applications/"
+    echo "  cp -R $APP_BUNDLE /Applications/"
     echo ""
     echo "To run:"
     echo "  open /Applications/Hotshot.app"

@@ -30,6 +30,12 @@ set -u
 HOTSHOT_LOG_FILE="${HOTSHOT_LOG_FILE:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/hotshot/capture.log}"
 HOTSHOT_LOG_MAX_BYTES="${HOTSHOT_LOG_MAX_BYTES:-65536}"
 
+# Every hotkey press is a fresh process appending to that one shared log, so
+# each mirrored line is stamped "<local time> run=<run id>" (#517): lines group
+# by run id even when concurrent captures interleave. The id is the start time
+# plus this pid; neither is sensitive (#77).
+HOTSHOT_RUN_ID="$(date +%Y%m%d-%H%M%S 2>/dev/null)-$$"
+
 MODE="region"
 DO_TYPE=1
 
@@ -101,7 +107,7 @@ append_log() { # $1 = pre-formatted diagnostic line
     if [ "$dir" != "$file" ]; then
         mkdir -p "$dir" 2>/dev/null || return 0
     fi
-    printf '%s\n' "$1" >>"$file" 2>/dev/null || return 0
+    printf '%s run=%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S%z 2>/dev/null)" "$HOTSHOT_RUN_ID" "$1" >>"$file" 2>/dev/null || return 0
     size="$(wc -c <"$file" 2>/dev/null)" || return 0
     if [ "${size:-0}" -gt "$HOTSHOT_LOG_MAX_BYTES" ]; then
         tmp="$file.tmp.$$"

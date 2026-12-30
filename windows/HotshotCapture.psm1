@@ -275,6 +275,12 @@ function Show-HotshotFailureNotification {
 # HOTSHOT_LOG_FILE and the cap (bytes) with HOTSHOT_LOG_MAX_BYTES. Like every
 # other diagnostic (#77) this stays local-only: no exporter, no network flow.
 
+# Every hotkey press is a fresh process appending to the one shared log, so each
+# mirrored line is stamped "<local time> run=<run id>" (#517) and lines group by
+# run even when concurrent captures interleave. The id is start time plus pid;
+# neither is sensitive (#77).
+$script:HotshotRunId = '{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID
+
 function Get-HotshotLogPath {
     [CmdletBinding()]
     param()
@@ -302,7 +308,7 @@ function Add-HotshotDiagnosticLog {
     try {
         $dir = Split-Path -Parent $path
         if ($dir) { [System.IO.Directory]::CreateDirectory($dir) | Out-Null }
-        [System.IO.File]::AppendAllText($path, "$Line`r`n")
+        [System.IO.File]::AppendAllText($path, "$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK') run=$script:HotshotRunId $Line`r`n")
         if ((Get-Item -LiteralPath $path).Length -gt $MaxBytes) {
             # Keep only the newest half so the log stays bounded.
             $text = [System.IO.File]::ReadAllText($path)

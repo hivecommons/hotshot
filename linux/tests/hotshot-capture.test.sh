@@ -51,7 +51,8 @@ TMP="$(mktemp -d /tmp/hotshot-test.XXXXXX)"
 # touches the real state directory.
 HOTSHOT_LOG_FILE="$TMP/capture.log"
 HOTSHOT_LOG_MAX_BYTES=65536
-export HOTSHOT_LOG_FILE HOTSHOT_LOG_MAX_BYTES
+HOTSHOT_RUN_ID="$(date +%Y%m%d-%H%M%S)-$$" # the sourced helpers expect it (#517)
+export HOTSHOT_LOG_FILE HOTSHOT_LOG_MAX_BYTES HOTSHOT_RUN_ID
 CHILD_PIDS=()
 cleanup() {
     local pid
@@ -261,8 +262,13 @@ assert_eq "log_event: appends detail when present" \
 assert_eq "log_event: omits colon for empty detail" \
     "hotshot [ERROR] clipboard.copyq_failed" \
     "$(log_event ERROR clipboard.copyq_failed "" 2>&1)"
-grep -qx "hotshot \[WARN\] injection.tool_missing: install 'xdotool'" "$HOTSHOT_LOG_FILE"
-check "log_event: mirrors the formatted line to the local log" $?
+grep -Eqx "[0-9T:+-]+ run=[0-9]{8}-[0-9]{6}-[0-9]+ hotshot \[WARN\] injection.tool_missing: install 'xdotool'" "$HOTSHOT_LOG_FILE"
+check "log_event: mirrors the line to the local log with a timestamp and run id (#517)" $?
+# Two runs appending to one log stay attributable: each line names its own run.
+HOTSHOT_RUN_ID=run-A append_log "hotshot [INFO] a"
+HOTSHOT_RUN_ID=run-B append_log "hotshot [INFO] b"
+grep -q " run=run-A hotshot \[INFO\] a$" "$HOTSHOT_LOG_FILE" && grep -q " run=run-B hotshot \[INFO\] b$" "$HOTSHOT_LOG_FILE"
+check "append_log: interleaved runs are told apart by run id (#517)" $?
 
 # append_log: best-effort sink; a hotkey launch has no stderr destination.
 rm -rf "$TMP/logdir"
@@ -270,8 +276,8 @@ HOTSHOT_LOG_FILE="$TMP/logdir/nested/capture.log"
 append_log "hotshot [INFO] watcher.started"
 ok=1; [ -s "$TMP/logdir/nested/capture.log" ] && ok=0
 check "append_log: creates the state directory and the log" $ok
-grep -qx "hotshot \[INFO\] watcher.started" "$TMP/logdir/nested/capture.log"
-check "append_log: writes the line verbatim" $?
+grep -q " hotshot \[INFO\] watcher.started$" "$TMP/logdir/nested/capture.log"
+check "append_log: writes the line verbatim after the run stamp" $?
 # Past HOTSHOT_LOG_MAX_BYTES only the newest half of the file is kept
 # (10 -> tail -c 5 of a 23-byte file leaves the last 5 bytes).
 printf '0123456789ABCDEFGH\n' >"$TMP/logdir/nested/capture.log"
@@ -279,7 +285,7 @@ HOTSHOT_LOG_MAX_BYTES=10
 append_log "IJK"
 ok=1; [ "$(wc -c <"$TMP/logdir/nested/capture.log")" -eq 5 ] && ok=0
 check "append_log: past the cap the log is trimmed to the newest half" $ok
-grep -qx "IJK" "$TMP/logdir/nested/capture.log"
+grep -q "IJK$" "$TMP/logdir/nested/capture.log"
 check "append_log: the newest line survives the trim" $?
 ok=0; grep -q "0123456789ABCDEF" "$TMP/logdir/nested/capture.log" && ok=1
 check "append_log: the oldest bytes are dropped" $ok
@@ -486,7 +492,7 @@ assert_eq "unknown option: exit code 2" "2" "$rc"
 case "$out" in *"unknown option '--bogus'"*) check "unknown option: message names the flag" 0 ;; *) check "unknown option: message names the flag" 1 ;; esac
 # Issue #414: a hotkey launch has no readable stderr, so the fatal line must
 # also be mirrored to the local log.
-grep -qx "hotshot: unknown option '--bogus' (try --help)" "$HOTSHOT_LOG_FILE"
+grep -q " run=.* hotshot: unknown option '--bogus' (try --help)$" "$HOTSHOT_LOG_FILE"
 check "unknown option: fatal line is mirrored to the local log" $?
 
 out="$(BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" bash "$SCRIPT" --help 2>&1)"
@@ -1758,7 +1764,7 @@ rc=$?
 assert_eq "e2e notify die: exit 1" "1" "$rc"
 assert_eq "e2e notify die: notification carries the die reason" \
     "hotshot capture cancelled or maim failed" "$(cat "$NOTIFYLOG")"
-grep -qx "hotshot: capture cancelled or maim failed" "$HOTSHOT_LOG_FILE"
+grep -q " run=.* hotshot: capture cancelled or maim failed$" "$HOTSHOT_LOG_FILE"
 check "e2e notify die: fatal message mirrored to the local log" $?
 
 # normalize_shot_dir

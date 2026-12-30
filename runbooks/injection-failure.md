@@ -11,7 +11,7 @@ Diagnostics are stable event names and severities. Set `HOTSHOT_VERBOSE_LOGGING=
   - Homebrew or other binary on your `PATH`: `HOTSHOT_VERBOSE_LOGGING=1 hotshot` (`command -v hotshot` shows which build runs).
   - Source checkout: `HOTSHOT_VERBOSE_LOGGING=1 .build/release/hotshot`.
   - An app started from Finder, the Dock or `open` does not inherit shell variables, so setting the variable in a shell does not reach it. To start it that way with verbose logging, run `launchctl setenv HOTSHOT_VERBOSE_LOGGING 1` and relaunch; undo it afterwards with `launchctl unsetenv HOTSHOT_VERBOSE_LOGGING`.
-- Linux / Windows: set the variable before running `hotshot-capture.sh` / `hotshot-capture.ps1`; events go to `stderr` and are mirrored to a bounded per-user log — `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows (override the location with `HOTSHOT_LOG_FILE` and the size cap with `HOTSHOT_LOG_MAX_BYTES`). A hotkey-launched capture has no terminal, so after a failed run read the last lines of that log instead of re-running from a terminal.
+- Linux / Windows: set the variable before running `hotshot-capture.sh` / `hotshot-capture.ps1`; events go to `stderr` and are mirrored to a bounded per-user log — `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log` on Linux, `%LOCALAPPDATA%\Hotshot\capture.log` on Windows (override the location with `HOTSHOT_LOG_FILE` and the size cap with `HOTSHOT_LOG_MAX_BYTES`). A hotkey-launched capture has no terminal, so after a failed run read the last lines of that log instead of re-running from a terminal. Every line in that log starts with a local timestamp and `run=<start time>-<pid>`; concurrent captures append to the same file, so filter by the `run=` token of the failed run (`grep 'run=<token>' capture.log`) before matching its last event to a cause.
 
 ## 2. Match the last event to a cause
 
@@ -107,7 +107,7 @@ These info-level events show how far capture and injection progressed; they do n
 
 ### Linux and Windows
 
-The capture scripts have no watcher, so they never log the macOS events above. The capture log named in section 1 has no timestamps: rename it first (keep it for escalation), so every line in the new log belongs to this test.
+The capture scripts have no watcher, so they never log the macOS events above. Lines in the capture log named in section 1 carry a timestamp and a `run=` token, but renaming it first (keep it for escalation) still leaves only this test's lines in the new log.
 
 1. Focus the target terminal and press the capture hotkey.
 2. Confirm the new log has `terminal.cli_detected` followed by `injection.typed`, with no `hotshot:` line and no warning other than `cli.detection_unavailable`.

@@ -96,7 +96,6 @@ final class HotshotCoreTests: XCTestCase {
             XCTAssertEqual(got, c.expect, c.name)
         }
     }
-    }
 
     func testClassifyCommandsMatchesWholeTokenNamesOnly() {
         // Substring lookalikes must not classify: only an exact basename hit

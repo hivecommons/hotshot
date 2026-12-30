@@ -16,7 +16,7 @@ bash scripts/release.sh cut     # run right away: publishes the Release with the
 bash scripts/release.sh tap     # opens the Homebrew bump PR; needs HOTSHOT_TAP_TOKEN exported (write access to hivecommons/homebrew-hive)
 ```
 
-If the MSI job finishes before `cut` runs, it creates the Release with generated notes and `cut` then reports nothing to do. Copy the version's `CHANGELOG.md` section into a file and run `gh release edit vX.Y.Z --repo hivecommons/hotshot --notes-file <file>`; `tap` is still needed.
+If the MSI job finishes before `cut` runs, it creates the Release with generated notes and `cut` reports nothing to cut. Re-running `bash scripts/release.sh cut` then replaces a generated "What's Changed" body with the CHANGELOG section automatically; to do it by hand, copy the version's `CHANGELOG.md` section into a file and run `gh release edit vX.Y.Z --repo hivecommons/hotshot --notes-file <file>`; `tap` is still needed.
 
 ## When a release cut but a channel is missing
 

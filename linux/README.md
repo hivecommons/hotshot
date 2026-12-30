@@ -145,7 +145,10 @@ hotkey, which gives the process no terminal, every diagnostic and fatal line
 is also mirrored to a size-capped per-user log at
 `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log`
 (override the location with `HOTSHOT_LOG_FILE` and the cap with
-`HOTSHOT_LOG_MAX_BYTES`), so a failed capture can still be diagnosed after the
+`HOTSHOT_LOG_MAX_BYTES`, which must be a positive integer byte count — a
+non-numeric value is warned about and falls back to the 65536 default, and
+leading zeros are read as decimal, so `080` caps the log at 80 bytes), so a
+failed capture can still be diagnosed after the
 fact. Set `HOTSHOT_VERBOSE_LOGGING=1` before running `hotshot-capture.sh` to
 include the redacted values for local debugging. This stays local only; no
 telemetry is sent anywhere.

@@ -948,6 +948,55 @@ check "e2e log cap: log trimmed to half the cap" $ok
 assert_eq "e2e log cap: newest bytes kept" \
     "$(printf '%s\n' "$grim_msg" | tail -c 10)" "$(cat "$CAPTRIM")"
 
+# A non-numeric HOTSHOT_LOG_MAX_BYTES must not silently disable the cap
+# (#525): unvalidated, the size comparison in append_log fails with a raw
+# bash error on every appended line (stderr the hotkey launch mode cannot
+# show) and the log grows without bound. The run warns through the mirrored
+# log, falls back to the 65536 default, and still trims an oversized log.
+BADCAP="$TMP/badcap.log"
+head -c 70000 /dev/zero | tr '\0' x >"$BADCAP"
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$BADCAP" HOTSHOT_LOG_MAX_BYTES=64KB \
+    WAYLAND_DISPLAY=wayland-1 PATH="$NOGRIM:/usr/bin:/bin" \
+    HOTSHOT_DIR="$TMP/wshots" bash "$SCRIPT" --full 2>&1)"
+rc=$?
+assert_eq "e2e bad log cap: exit 1" "1" "$rc"
+grep -q "hotshot \[WARN\] config.invalid_log_max_bytes: HOTSHOT_LOG_MAX_BYTES='64KB' is not a positive integer; using 65536$" "$BADCAP"
+check "e2e bad log cap: warning mirrored to the log" $?
+case "$out" in *"integer expression expected"*) check "e2e bad log cap: no raw bash comparison error" 1 ;; *) check "e2e bad log cap: no raw bash comparison error" 0 ;; esac
+# The fallback restores the default cap: the 70000-byte pre-filled log is
+# trimmed to the newest 32768 bytes once a line is appended under it.
+size="$(wc -c <"$BADCAP")"
+ok=1; [ "$size" -gt 32768 ] && [ "$size" -lt 40000 ] && ok=0
+check "e2e bad log cap: log trimmed under the 65536 default" $ok
+# A zero cap is not a positive integer either: it would empty the log on
+# every append, so it is rejected with the same warning.
+ZEROCAP="$TMP/zerocap.log"
+env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$ZEROCAP" HOTSHOT_LOG_MAX_BYTES=0 \
+    WAYLAND_DISPLAY=wayland-1 PATH="$NOGRIM:/usr/bin:/bin" \
+    HOTSHOT_DIR="$TMP/wshots" bash "$SCRIPT" --full >/dev/null 2>&1
+grep -q "hotshot \[WARN\] config.invalid_log_max_bytes: HOTSHOT_LOG_MAX_BYTES='0' is not a positive integer; using 65536$" "$ZEROCAP"
+check "e2e zero log cap: rejected with the same warning" $?
+
+# A leading-zero cap must not silently disable the trim either: bash reads a
+# leading-zero literal as octal in append_log's $((cap / 2)), so `080` fails
+# the expansion with `value too great for base` and the trim branch never
+# runs. The value is normalized to its plain decimal (80), like the Windows
+# module's [int] cast, so the cap holds without a warning.
+OCTCAP="$TMP/octcap.log"
+head -c 200 /dev/zero | tr '\0' x >"$OCTCAP"
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$OCTCAP" HOTSHOT_LOG_MAX_BYTES=080 \
+    WAYLAND_DISPLAY=wayland-1 PATH="$NOGRIM:/usr/bin:/bin" \
+    HOTSHOT_DIR="$TMP/wshots" bash "$SCRIPT" --full 2>&1)"
+rc=$?
+assert_eq "e2e leading-zero log cap: exit 1" "1" "$rc"
+case "$out" in *"value too great for base"*) check "e2e leading-zero log cap: no raw bash octal error" 1 ;; *) check "e2e leading-zero log cap: no raw bash octal error" 0 ;; esac
+ok=1; ! grep -q "config.invalid_log_max_bytes" "$OCTCAP" && ok=0
+check "e2e leading-zero log cap: accepted without warning" $ok
+# Decimal 80: the 200-byte pre-filled log plus the appended fatal line is
+# over the cap, so the run trims it to the newest 40 bytes.
+size="$(wc -c <"$OCTCAP")"
+assert_eq "e2e leading-zero log cap: log trimmed to half the decimal cap" "40" "$size"
+
 # wtype missing -> ydotool fallback types the text. The stub is a ydotool
 # older than 1.0.4: no --escape in its option list, and an unknown long
 # option is rejected the way v0.1.8 does (exit 2, nothing typed), so the

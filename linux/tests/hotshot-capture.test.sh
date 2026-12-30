@@ -1758,22 +1758,30 @@ setsid bash -c '"$1" 300 & exec -a "$0" sleep 300' "$FAKEBIN/claude" "$FAKEBIN/c
 nc_root=$!
 CHILD_PIDS+=("$nc_root")
 sleep 0.3
-cat() {
-    case "$*" in */children*) return 1 ;; esac
-    command cat "$@"
-}
-ok=1; [ "$(descendants "$nc_root" 2>/dev/null | wc -l)" -ge 2 ] && ok=0
+# The cat stubs are defined inside a subshell body, so they cannot leak into
+# the rest of the suite; at top level, shellcheck <= 0.10 also reports every
+# earlier `cat` in this file as SC2218 "function is only defined later".
+without_children_files() ( # $@ = command to run
+    cat() {
+        case "$*" in */children*) return 1 ;; esac
+        command cat "$@"
+    }
+    "$@"
+)
+without_cat() ( # $@ = command to run
+    cat() { return 1; }
+    "$@"
+)
+ok=1; [ "$(without_children_files descendants "$nc_root" 2>/dev/null | wc -l)" -ge 2 ] && ok=0
 check "descendants: pgrep fallback without children files walks the tree" "$ok"
 assert_eq "classify_cli: no children files -> claude via pgrep fallback" \
-    "claude" "$(classify_cli "$nc_root" 2>/dev/null)"
+    "claude" "$(without_children_files classify_cli "$nc_root" 2>/dev/null)"
 have() { [ "$1" != pgrep ] && command -v "$1" >/dev/null 2>&1; }
-ok=1; [ "$(descendants "$nc_root" 2>/dev/null | wc -l)" -ge 2 ] && ok=0
+ok=1; [ "$(without_children_files descendants "$nc_root" 2>/dev/null | wc -l)" -ge 2 ] && ok=0
 check "descendants: /proc stat fallback without children files or pgrep" "$ok"
-cat() { return 1; }
-warn="$(descendants "$nc_root" 2>&1 >/dev/null)"
+warn="$(without_cat descendants "$nc_root" 2>&1 >/dev/null)"
 case "$warn" in *"[WARN] cli.detection_unavailable"*) ok=0 ;; *) ok=1 ;; esac
 check "descendants: WARN cli.detection_unavailable when no source is usable" "$ok"
-unset -f cat
 eval "$(extract_fn have)"
 
 # The same three paths end to end: the real script, with a cat stub on PATH

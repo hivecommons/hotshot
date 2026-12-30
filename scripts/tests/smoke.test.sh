@@ -126,7 +126,7 @@ run_smoke() { # $1 = project dir; $2 = PATH prefix
 PROJ="$TMP/proj"
 make_project "$PROJ"
 : >"$LOG"
-rm -f "$STORE_DIR"/*
+rm -f "${STORE_DIR:?}"/*
 out="$(run_smoke "$PROJ" "$STUBS" 2>&1)"
 rc=$?
 assert_eq "healthy: exit 0" "0" "$rc"
@@ -151,7 +151,7 @@ assert_eq "restore: previous preference written back" "/previous/dir" "$(cat "$S
 # the watch prefs are pinned on for the launch and restored afterwards
 # ==============================================================================
 : >"$LOG"
-rm -f "$STORE_DIR"/*
+rm -f "${STORE_DIR:?}"/*
 printf '0' >"$STORE_DIR/hotshotAutoWatch"
 out="$(run_smoke "$PROJ" "$STUBS" 2>&1)"
 rc=$?
@@ -174,7 +174,7 @@ fi
 # a watch pref that was already on is written back as true, not deleted
 # ==============================================================================
 : >"$LOG"
-rm -f "$STORE_DIR"/*
+rm -f "${STORE_DIR:?}"/*
 printf '1' >"$STORE_DIR/hotshotClipboardWatch"
 out="$(run_smoke "$PROJ" "$STUBS" 2>&1)"
 rc=$?
@@ -189,7 +189,7 @@ assert_eq "watch pref on: clipboard-watch left on" "true" "$(cat "$STORE_DIR/hot
 # a missing diagnostic fails and prints the app log
 # ==============================================================================
 : >"$LOG"
-rm -f "$STORE_DIR"/*
+rm -f "${STORE_DIR:?}"/*
 out="$(STUB_EVENTS="app.launched watcher.started" run_smoke "$PROJ" "$STUBS" 2>&1)"
 rc=$?
 if [ "$rc" -ne 0 ]; then check "missing event: non-zero exit" 0; else check "missing event: non-zero exit" 1; fi
@@ -202,7 +202,7 @@ check "missing event: preference still restored" $?
 # an app.launched line without a build version fails
 # ==============================================================================
 : >"$LOG"
-rm -f "$STORE_DIR"/*
+rm -f "${STORE_DIR:?}"/*
 out="$(STUB_NO_VERSION=1 run_smoke "$PROJ" "$STUBS" 2>&1)"
 rc=$?
 if [ "$rc" -ne 0 ]; then check "no version: non-zero exit" 0; else check "no version: non-zero exit" 1; fi

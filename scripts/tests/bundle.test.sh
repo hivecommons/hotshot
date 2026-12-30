@@ -173,7 +173,7 @@ grep -q "swift build -c release" "$LOG"
 check "bundle: release build invoked" $?
 assert_contains "bundle: prints install hint when not installing" "--install" "$out"
 if grep -q "^open " "$LOG"; then check "bundle: does not launch app without --install" 1; else check "bundle: does not launch app without --install" 0; fi
-if grep -q "^cp -r .*/Applications" "$LOG"; then check "bundle: does not copy to /Applications without --install" 1; else check "bundle: does not copy to /Applications without --install" 0; fi
+if grep -q "^cp -R .*/Applications" "$LOG"; then check "bundle: does not copy to /Applications without --install" 1; else check "bundle: does not copy to /Applications without --install" 0; fi
 
 # Rebuild replaces a stale bundle rather than layering onto it.
 STALE="$APP/Contents/MacOS/stale-file"
@@ -253,7 +253,7 @@ rc=$?
 assert_eq "--install: exit 0" "0" "$rc"
 grep -q "^rm -rf /Applications/Hotshot.app" "$LOG"
 check "--install: removes previous /Applications bundle" $?
-grep -q "^cp -r $PROJ3/Hotshot.app /Applications/" "$LOG"
+grep -q "^cp -R $PROJ3/Hotshot.app /Applications/" "$LOG"
 check "--install: copies fresh bundle to /Applications" $?
 grep -q "^open /Applications/Hotshot.app" "$LOG"
 check "--install: relaunches installed app" $?
@@ -275,7 +275,7 @@ check "--install (running): still relaunches after kill" $?
 
 # kill ordering: the app must be stopped before the new bundle is copied in.
 kill_line="$(grep -n "^kill " "$LOG" | cut -d: -f1 | head -1)"
-cp_line="$(grep -n "^cp -r .*/Applications/" "$LOG" | cut -d: -f1 | head -1)"
+cp_line="$(grep -n "^cp -R .*/Applications/" "$LOG" | cut -d: -f1 | head -1)"
 if [ -n "$kill_line" ] && [ -n "$cp_line" ] && [ "$kill_line" -lt "$cp_line" ]; then
     check "--install (running): kill happens before install copy" 0
 else

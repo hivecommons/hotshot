@@ -71,7 +71,11 @@ echo 0 >"$STATE/pr-count"
 # gh stub: records arguments plus the contents of any --notes-file /
 # --body-file it was handed. "release view" succeeds only once
 # "release create" (or a test) has touched $STATE/release-exists; "pr list"
-# prints the count in $STATE/pr-count.
+# prints the count in $STATE/pr-count. A --json body read serves
+# $STATE/bodies/<tag> when present (per-release bodies), else
+# $STATE/release-body (every tag), else "curated notes". "release list"
+# prints $STATE/releases when present, else just v0.2.2 once a release
+# exists.
 cat >"$STUBS/gh" <<EOF
 #!/usr/bin/env bash
 echo "gh \$*" >>"$LOG"
@@ -90,7 +94,9 @@ case "\$1 \$2" in
             case "\$*" in
                 *"--json body"*)
                     if [ -e "$STATE/body-fails" ]; then exit 1; fi
-                    if [ -e "$STATE/release-body" ]; then cat "$STATE/release-body"; else echo "curated notes"; fi
+                    if [ -e "$STATE/bodies/\$3" ]; then cat "$STATE/bodies/\$3"
+                    elif [ -e "$STATE/release-body" ]; then cat "$STATE/release-body"
+                    else echo "curated notes"; fi
                     exit 0
                     ;;
             esac
@@ -99,6 +105,13 @@ case "\$1 \$2" in
         fi
         echo "release not found" >&2
         exit 1
+        ;;
+    "release list")
+        if [ -e "$STATE/list-fails" ]; then exit 1; fi
+        if [ -e "$STATE/releases" ]; then cat "$STATE/releases"
+        elif [ -e "$STATE/release-exists" ]; then echo "v0.2.2"
+        fi
+        exit 0
         ;;
     "release edit")
         if [ -e "$STATE/edit-fails" ]; then exit 1; fi
@@ -311,7 +324,7 @@ out="$(run_release "$PROJ" cut 2>&1)"
 if grep -q "release edit" "$LOG"; then check "cut (re-run): curated body not edited" 1; else check "cut (re-run): curated body not edited" 0; fi
 
 # generated notes get replaced by the CHANGELOG section
-printf "## What's Changed\n* a PR\n" >"$STATE/release-body"
+printf "## What's Changed\n\n* a PR\n\n\n**Full Changelog**: https://github.com/hivecommons/hotshot/compare/v0.2.1...v0.2.2\n" >"$STATE/release-body"
 : >"$LOG"
 out="$(run_release "$PROJ" cut 2>&1)"
 rc=$?
@@ -321,7 +334,17 @@ log="$(cat "$LOG")"
 assert_contains "cut (generated notes): release edited" "release edit v0.2.2" "$log"
 assert_contains "cut (generated notes): notes are the section body" "- released fix one" "$log"
 
+# a curated body that starts with the same heading but carries no
+# "**Full Changelog**" link is not generated notes and is left alone
+printf "## What's Changed\n\ncurated words about the release\n" >"$STATE/release-body"
+: >"$LOG"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (curated heading): exit 0" "0" "$rc"
+if grep -q "release edit" "$LOG"; then check "cut (curated heading): body not edited" 1; else check "cut (curated heading): body not edited" 0; fi
+
 # a failed repair warns but does not fail the run
+printf "## What's Changed\n\n* a PR\n\n\n**Full Changelog**: https://github.com/hivecommons/hotshot/compare/v0.2.1...v0.2.2\n" >"$STATE/release-body"
 touch "$STATE/edit-fails"
 out="$(run_release "$PROJ" cut 2>&1)"
 rc=$?
@@ -334,8 +357,46 @@ touch "$STATE/body-fails"
 out="$(run_release "$PROJ" cut 2>&1)"
 rc=$?
 assert_eq "cut (body unreadable): exit 0" "0" "$rc"
-assert_contains "cut (body unreadable): says so" "could not read the v0.2.2 release body" "$out"
+assert_contains "cut (body unreadable): warns with the runbook" "WARN: could not read the v0.2.2 release body" "$out"
 rm "$STATE/body-fails" "$STATE/release-body"
+
+# an older release stranded with generated notes is repaired too: the repair
+# walks every published release, not only the newest (v0.3.0's body stayed
+# generated because every later cut inspected only the then-newest version,
+# issue #516). The nightly tag is not a vX.Y.Z tag and must be skipped.
+mkdir -p "$STATE/bodies"
+printf "v0.2.2\nv0.2.1\nnightly\n" >"$STATE/releases"
+printf "## What's Changed\n\n* an older PR\n\n\n**Full Changelog**: https://github.com/hivecommons/hotshot/compare/v0.2.0...v0.2.1\n" >"$STATE/bodies/v0.2.1"
+: >"$LOG"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (older stranded): exit 0" "0" "$rc"
+assert_contains "cut (older stranded): reports the repair" "replaced the generated release notes of v0.2.1" "$out"
+log="$(cat "$LOG")"
+assert_contains "cut (older stranded): older release edited" "release edit v0.2.1" "$log"
+assert_contains "cut (older stranded): notes are the older section body" "- older fix" "$log"
+if grep -q "release edit v0.2.2" "$log"; then check "cut (older stranded): curated newest body not edited" 1; else check "cut (older stranded): curated newest body not edited" 0; fi
+
+# a generated body on a version with no CHANGELOG section is left alone (the
+# repair would have nothing to replace the notes with)
+printf "v0.2.2\nv0.2.1\nv0.1.0\n" >"$STATE/releases"
+printf "## What's Changed\n\n* the first PR\n\n\n**Full Changelog**: https://github.com/hivecommons/hotshot/compare/v0.0.9...v0.1.0\n" >"$STATE/bodies/v0.1.0"
+: >"$LOG"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (sectionless version): exit 0" "0" "$rc"
+assert_contains "cut (sectionless version): warns about the unrepaired body" "WARN: v0.1.0 has generated release notes but" "$out"
+if grep -q "release edit v0.1.0" "$LOG"; then check "cut (sectionless version): body without a section not edited" 1; else check "cut (sectionless version): body without a section not edited" 0; fi
+
+# a failed release listing warns and leaves every body alone
+touch "$STATE/list-fails"
+: >"$LOG"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (list fails): exit 0" "0" "$rc"
+assert_contains "cut (list fails): warns" "WARN: could not list the releases" "$out"
+if grep -q "release edit" "$LOG"; then check "cut (list fails): nothing edited" 1; else check "cut (list fails): nothing edited" 0; fi
+rm "$STATE/list-fails" "$STATE/releases" "$STATE/bodies/v0.2.1" "$STATE/bodies/v0.1.0"
 
 # ==============================================================================
 # cut: a pushed tag whose release is missing gets its release published
@@ -354,8 +415,13 @@ assert_eq "cut (tag, no release): tag unchanged" "$NOTES_SHA" "$(git_in "$PROJ" 
 assert_eq "cut (tag, no release): outputs the tag" "tag=v0.2.2" "$(cat "$TEST_GITHUB_OUTPUT")"
 
 # ==============================================================================
-# cut: a missing tag with an existing release keeps the published notes
+# cut: a missing tag with an existing release repairs generated notes
 # ==============================================================================
+# The tag is missing both locally and on origin (the by-hand recovery pushes
+# it, or an earlier run's push reached origin but not this clone), while the
+# release exists: cut must re-create the tag at the same commit and, when the
+# MSI job won the race and left generated notes, repair them instead of
+# keeping them.
 git_in "$PROJ" tag -d v0.2.2 >/dev/null
 git --git-dir="$ORIGIN" tag -d v0.2.2 >/dev/null
 : >"$LOG"
@@ -363,10 +429,28 @@ git --git-dir="$ORIGIN" tag -d v0.2.2 >/dev/null
 out="$(run_release "$PROJ" cut 2>&1)"
 rc=$?
 assert_eq "cut (release exists): exit 0" "0" "$rc"
-assert_contains "cut (release exists): keeps the published notes" "keeping its notes" "$out"
+assert_contains "cut (release exists): reports the found release" "GitHub Release for v0.2.2 already exists" "$out"
 assert_eq "cut (release exists): tag recreated at the same commit" "$NOTES_SHA" "$(git_in "$PROJ" rev-parse 'v0.2.2^{commit}')"
 if grep -q "release create" "$LOG"; then check "cut (release exists): release not recreated" 1; else check "cut (release exists): release not recreated" 0; fi
+if grep -q "release edit" "$LOG"; then check "cut (release exists): curated notes kept" 1; else check "cut (release exists): curated notes kept" 0; fi
 assert_eq "cut (release exists): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
+
+# with generated notes on the raced release, they are repaired
+git_in "$PROJ" tag -d v0.2.2 >/dev/null
+git --git-dir="$ORIGIN" tag -d v0.2.2 >/dev/null
+printf "## What's Changed\n\n* raced PR\n\n\n**Full Changelog**: https://github.com/hivecommons/hotshot/compare/v0.2.1...v0.2.2\n" >"$STATE/release-body"
+: >"$LOG"
+: >"$TEST_GITHUB_OUTPUT"
+out="$(run_release "$PROJ" cut 2>&1)"
+rc=$?
+assert_eq "cut (race, generated): exit 0" "0" "$rc"
+assert_contains "cut (race, generated): reports the repair" "replaced the generated release notes of v0.2.2" "$out"
+log="$(cat "$LOG")"
+assert_contains "cut (race, generated): release edited" "release edit v0.2.2" "$log"
+assert_contains "cut (race, generated): notes are the section body" "- released fix one" "$log"
+if grep -q "release create" "$log"; then check "cut (race, generated): release not recreated" 1; else check "cut (race, generated): release not recreated" 0; fi
+assert_eq "cut (race, generated): no tag output" "" "$(cat "$TEST_GITHUB_OUTPUT")"
+rm -f "$STATE/release-body"
 
 # ==============================================================================
 # cut: a workflows-permission refusal of the tag push falls back to the API

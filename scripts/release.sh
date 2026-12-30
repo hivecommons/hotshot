@@ -19,7 +19,11 @@
 #
 # Both commands are idempotent: an existing tag, release, pinned formula or
 # open PR makes them succeed without changing anything, so re-running the
-# workflow after any CHANGELOG-touching merge is safe.
+# workflow after any CHANGELOG-touching merge is safe. One deliberate
+# exception: on a release that already exists, `cut` replaces a body that is
+# still the generated "What's Changed" notes with the CHANGELOG section (see
+# repair_generated_notes below) — on any published release, not only the
+# newest.
 #
 # `tap` needs a credential for the tap repository (the hotshot GITHUB_TOKEN
 # cannot write cross-repo), one of:
@@ -136,23 +140,55 @@ push_tag() { # $1 = tag, $2 = commit sha, $3 = version
 # fallback (it wins the race when the tag is pushed by hand before `cut` runs)
 # carries the generated "What's Changed" PR list instead of the CHANGELOG
 # section. Replace such a body with the section text; a body that is not
-# generated (a person edited it, or it already matches) is left alone.
+# generated (a person edited it, or it already matches) is left alone. Both
+# the "What's Changed" heading and the "**Full Changelog**" compare link that
+# `--generate-notes` always appends are required, so a curated body that
+# merely starts with the heading is not clobbered.
 repair_generated_notes() { # $1 = tag, $2 = version
     local body
     if ! body="$(gh release view "$1" --repo "$REPO" --json body --jq .body 2>/dev/null)"; then
-        echo "could not read the $1 release body; leaving its notes alone" >&2
+        echo "WARN: could not read the $1 release body; leaving its notes alone (runbooks/release-rollback.md, When a release did not cut)" >&2
         return 0
     fi
     case "$body" in
         "## What's Changed"*) ;;
         *) return 0 ;;
     esac
+    case "$body" in
+        *"**Full Changelog**"*) ;;
+        *) return 0 ;;
+    esac
     section_body "$2" >"$WORK/repair-notes.md"
+    if [ ! -s "$WORK/repair-notes.md" ]; then
+        echo "WARN: $1 has generated release notes but $CHANGELOG has no '## [$2]' section to repair them from; leaving its notes alone" >&2
+        return 0
+    fi
     if ! gh release edit "$1" --repo "$REPO" --notes-file "$WORK/repair-notes.md"; then
         echo "WARN: $1 has generated release notes and the repair failed; run 'gh release edit $1 --repo $REPO --notes-file <CHANGELOG section>' (runbooks/release-rollback.md, When a release did not cut)" >&2
         return 0
     fi
     echo "replaced the generated release notes of $1 with its CHANGELOG section"
+}
+
+# The repair must reach every published release, not only the newest one:
+# v0.3.0's body stayed generated precisely because the MSI job won its race
+# and every later `cut` inspected only the then-newest version (issue #516).
+# Walking the release list makes a re-run of `cut` self-healing for any
+# release the race stranded, whenever it happened.
+repair_all_generated_notes() {
+    local tags tag version
+    if ! tags="$(gh release list --repo "$REPO" --json tagName --jq '.[].tagName' 2>/dev/null)"; then
+        echo "WARN: could not list the releases of $REPO; generated release notes, if any, were left alone (runbooks/release-rollback.md, When a release did not cut)" >&2
+        return 0
+    fi
+    while IFS= read -r tag; do
+        case "$tag" in
+            # Only vX.Y.Z tags can have a CHANGELOG section to repair from.
+            v[0-9]*.[0-9]*.[0-9]*) version="${tag#v}" ;;
+            *) continue ;;
+        esac
+        repair_generated_notes "$tag" "$version"
+    done <<<"$tags"
 }
 
 cmd_cut() {
@@ -163,7 +199,7 @@ cmd_cut() {
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
         if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
             echo "$tag is already tagged and released; nothing to cut"
-            repair_generated_notes "$tag" "$version"
+            repair_all_generated_notes
             return 0
         fi
         # An earlier run pushed the tag but failed to publish the release:
@@ -192,7 +228,10 @@ cmd_cut() {
             exit 1
         fi
         if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            echo "GitHub Release for $tag already exists; keeping its notes"
+            # The MSI job won the race and created the release with generated
+            # notes; repair them instead of keeping them.
+            echo "GitHub Release for $tag already exists; repairing its notes if they are generated"
+            repair_generated_notes "$tag" "$version"
             return 0
         fi
     fi

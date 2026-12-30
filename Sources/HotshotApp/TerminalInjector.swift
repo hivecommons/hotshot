@@ -96,11 +96,6 @@ public final class TerminalInjector {
         return .success(result.stringValue)
     }
 
-    func runAppleScriptForResult(_ source: String) -> String? {
-        if case .success(let value) = scriptRunner(source) { return value }
-        return nil
-    }
-
     /// List the commands of processes attached to a tty (e.g. "ttys003").
     /// `psPath` exists so tests can make the launch fail.
     func commands(onTTY tty: String, psPath: String = "/bin/ps") -> [String] {

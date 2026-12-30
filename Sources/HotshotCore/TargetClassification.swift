@@ -97,9 +97,25 @@ public func resolveTargetCLI(
     ttyPath: String?,
     commandsForTTY: (String) -> [String]
 ) -> TargetCLI {
-    guard let ttyPath, !ttyPath.isEmpty else { return .claude }
+    detectTargetCLIOrNil(ttyPath: ttyPath, commandsForTTY: commandsForTTY) ?? .claude
+}
+
+/// The pre-default answer behind `resolveTargetCLI`: nil when the tty is
+/// unknown or no known CLI is running. Lets the caller log "found nothing"
+/// (`cli=unknown`, as Linux and Windows do) instead of a fabricated claude
+/// detection.
+public func detectTargetCLIOrNil(
+    ttyPath: String?,
+    commandsForTTY: (String) -> [String]
+) -> TargetCLI? {
+    guard let ttyPath, !ttyPath.isEmpty else { return nil }
     let tty = (ttyPath as NSString).lastPathComponent
-    return classifyCommands(commandsForTTY(tty)) ?? .claude
+    return classifyCommands(commandsForTTY(tty))
+}
+
+/// Log name for a detection result: the CLI, or `unknown` when nothing was found.
+public func cliDetectionLogName(_ cli: TargetCLI?) -> String {
+    cli.map { String(describing: $0) } ?? "unknown"
 }
 
 /// Split `ps -t <tty> -o command=` output into one command per line,

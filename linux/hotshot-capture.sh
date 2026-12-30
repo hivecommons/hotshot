@@ -135,7 +135,18 @@ redact() {
 # to the default, mirroring the Windows module's guard
 # (Add-HotshotDiagnosticLog in windows/HotshotCapture.psm1). Reset the value
 # before logging so the warning line itself is appended under a valid cap.
-if ! [[ "$HOTSHOT_LOG_MAX_BYTES" =~ ^[0-9]*[1-9][0-9]*$ ]]; then
+# The guard also normalizes leading zeros away: bash reads a leading-zero
+# literal as octal in append_log's `$((cap / 2))` expansion, so an
+# un-normalized `08`/`09` would fail with `value too great for base`, skip
+# the trim branch, and silently disable the cap again. `008` keeps its
+# intended cap of 8, like the Windows module's decimal `[int]` cast; zero,
+# however written, is rejected like any non-positive value.
+valid_max_bytes=0
+if [[ "$HOTSHOT_LOG_MAX_BYTES" =~ ^[0-9]+$ ]]; then
+    HOTSHOT_LOG_MAX_BYTES="$((10#$HOTSHOT_LOG_MAX_BYTES))"
+    [ "$HOTSHOT_LOG_MAX_BYTES" -gt 0 ] && valid_max_bytes=1
+fi
+if [ "$valid_max_bytes" -ne 1 ]; then
     invalid_max_bytes="$HOTSHOT_LOG_MAX_BYTES"
     HOTSHOT_LOG_MAX_BYTES=65536
     log_event WARN config.invalid_log_max_bytes \

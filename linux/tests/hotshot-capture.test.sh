@@ -929,6 +929,26 @@ env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$ZEROC
 grep -q "hotshot \[WARN\] config.invalid_log_max_bytes: HOTSHOT_LOG_MAX_BYTES='0' is not a positive integer; using 65536$" "$ZEROCAP"
 check "e2e zero log cap: rejected with the same warning" $?
 
+# A leading-zero cap must not silently disable the trim either: bash reads a
+# leading-zero literal as octal in append_log's $((cap / 2)), so `080` fails
+# the expansion with `value too great for base` and the trim branch never
+# runs. The value is normalized to its plain decimal (80), like the Windows
+# module's [int] cast, so the cap holds without a warning.
+OCTCAP="$TMP/octcap.log"
+head -c 200 /dev/zero | tr '\0' x >"$OCTCAP"
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$OCTCAP" HOTSHOT_LOG_MAX_BYTES=080 \
+    WAYLAND_DISPLAY=wayland-1 PATH="$NOGRIM:/usr/bin:/bin" \
+    HOTSHOT_DIR="$TMP/wshots" bash "$SCRIPT" --full 2>&1)"
+rc=$?
+assert_eq "e2e leading-zero log cap: exit 1" "1" "$rc"
+case "$out" in *"value too great for base"*) check "e2e leading-zero log cap: no raw bash octal error" 1 ;; *) check "e2e leading-zero log cap: no raw bash octal error" 0 ;; esac
+ok=1; ! grep -q "config.invalid_log_max_bytes" "$OCTCAP" && ok=0
+check "e2e leading-zero log cap: accepted without warning" $ok
+# Decimal 80: the 200-byte pre-filled log plus the appended fatal line is
+# over the cap, so the run trims it to the newest 40 bytes.
+size="$(wc -c <"$OCTCAP")"
+assert_eq "e2e leading-zero log cap: log trimmed to half the decimal cap" "40" "$size"
+
 # wtype missing -> ydotool fallback types the text. The stub is a ydotool
 # older than 1.0.4: no --escape in its option list, and an unknown long
 # option is rejected the way v0.1.8 does (exit 2, nothing typed), so the

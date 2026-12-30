@@ -321,7 +321,7 @@ final class ScreenshotWatcherTests: XCTestCase {
     /// exists so tests can shorten the wait, not to change app behavior (#529).
     func testDebounceDefaultsToTheProductionConstant() {
         let watcher = ScreenshotWatcher(
-            screenshotDirectory: { directory },
+            screenshotDirectory: { self.directory },
             verboseDiagnostics: { false },
             diagnostic: { _, _, _, _ in })
 

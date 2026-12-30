@@ -78,7 +78,7 @@ The optional AutoHotkey wrapper (`windows/hotshot.ahk`, see `windows/README.md`)
 
 ### Informational events
 
-These info-level events show how far capture and injection progressed; they do not by themselves prove that anything appeared in the terminal. Match any following warning or error against the table above. Values such as terminal names and paths are redacted unless verbose logging is enabled. macOS emits all of the events below; the Linux and Windows capture scripts emit the capture-run subset (`terminal.cli_detected` and `injection.typed`).
+These info-level events show how far capture and injection progressed; they do not by themselves prove that anything appeared in the terminal. Match any following warning or error against the table above. Values such as terminal names and paths are redacted unless verbose logging is enabled. macOS emits the events below that are not marked (Linux, Windows); the Linux and Windows capture scripts emit the capture-run subset (`terminal.cli_detected` and `injection.typed`). macOS never emits `injection.typed` — its closest counterparts are `injection.iterm2` (iTerm2 typing) and `injection.ctrl_v` (the clipboard paste), and typing into any other terminal (Terminal.app, Kitty, Alacritty, Warp, Ghostty) logs no attempt event at all — so a macOS log without `injection.typed` does not mean nothing was attempted.
 
 | Event | Meaning | Triage use |
 |---|---|---|

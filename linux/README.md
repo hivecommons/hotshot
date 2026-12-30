@@ -138,9 +138,12 @@ Diagnostics go to `stderr` as stable event names and severities (e.g.
 `hotshot [WARN] injection.control_chars_refused`) and normally omit the
 screenshot directory, filenames, and other local values — matching the macOS
 app. Every run also logs two INFO events — `terminal.cli_detected` (the
-detected CLI, so the chosen path format leaves a greppable line) and
-`injection.typed` (a typed injection was attempted), matching the macOS app's
-informational events. Because the documented primary launch mode is a global
+detected CLI, so the chosen path format leaves a greppable line; the one
+informational event the macOS app also emits) and `injection.typed` (a typed
+injection was attempted), the Linux and Windows attempt event with no macOS
+equivalent — the macOS app logs `injection.iterm2` for iTerm2 typing and
+`injection.ctrl_v` for the clipboard paste, and no attempt event when typing
+into any other terminal. Because the documented primary launch mode is a global
 hotkey, which gives the process no terminal, every diagnostic and fatal line
 is also mirrored to a size-capped per-user log at
 `${XDG_STATE_HOME:-$HOME/.local/state}/hotshot/capture.log`

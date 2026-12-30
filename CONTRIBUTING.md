@@ -91,7 +91,7 @@ Both steps are idempotent, so the workflow also runs (and no-ops) after any othe
 
 ## Coding guidelines
 
-- Preserve README behavior parity across macOS, Linux, and Windows when changing path injection or CLI detection.
+- Preserve README behavior parity across macOS, Linux, and Windows when changing path injection or CLI detection; CLI names and the multi-CLI tie-break live in `contract/ai-cli-targets.json` with golden fixtures in `contract/ai-cli-fixtures.json`, which all three test suites replay (edit the spec and fixtures first).
 - Keep scripts dependency-light and fail with actionable messages when optional runtime tools are missing.
 - Quote paths and escape text before handing it to shells, AppleScript, PowerShell, or terminal automation.
 - Prefer small, focused PRs. Include tests when changing testable script logic.

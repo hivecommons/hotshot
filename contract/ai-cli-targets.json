@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "description": "Cross-platform AI CLI detection contract. Swift (Sources/HotshotCore/TargetClassification.swift), bash (linux/hotshot-capture.sh classify_cli) and PowerShell (windows/HotshotCapture.psm1 Get-TargetCli) must all agree with this file; each test suite replays contract/ai-cli-fixtures.json against it.",
+  "match": "A CLI is recognised when the lowercase leaf name of a process name or argv token equals one of its names (path and, on Windows, .exe/.cmd/.bat/.ps1/.mjs/.js/.cjs extensions stripped). Substrings never match.",
+  "kinds": {
+    "claude": { "typedText": "[<escaped path>] ", "names": ["claude", "claude-code"] },
+    "plain": { "typedText": "<escaped path>", "names": ["copilot", "aider", "opencode"] },
+    "gemini": { "typedText": "@<escaped path>", "names": ["gemini"] }
+  },
+  "tieBreak": {
+    "rule": "If CLIs of two or more different kinds are in one tree the focused tab is unknown: resolve to 'plain', the one form every CLI accepts. A single kind resolves to itself.",
+    "multiKindResult": "plain"
+  },
+  "noMatch": { "result": "unknown", "note": "Callers fall back to the bracketed 'claude' form." },
+  "fixtures": "ai-cli-fixtures.json"
+}

@@ -4,6 +4,14 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ## [Unreleased]
 
+### Added
+
+- `contract/ai-cli-targets.json` states the cross-platform CLI-detection contract (recognized names, typed-text form per kind, multi-CLI tie-break) and `contract/ai-cli-fixtures.json` holds golden process-tree fixtures that the Swift, Linux and Pester suites all replay, so a platform that disagrees with the spec fails its own CI (#480).
+
+### Changed
+
+- macOS: a terminal running both `claude` and another known CLI now gets the plain path, as Linux and Windows already did, instead of the bracketed form; `claude-code` is recognized on macOS and Linux as it was on Windows (#480).
+
 ### Fixed
 
 - macOS: CLI detection on the target terminal's tty no longer classifies an AI CLI from a name that appears only inside another command's arguments (a `claude` directory in a path, an edited `copilot-notes.md`) — `ps -o command=` output is now matched only at positions that can name a command, the first token of a command line and the token after an interpreter such as `node`, `python3` or `env`, a stricter rule than the Linux and Windows per-argument reads, which still match a CLI name that forms a whole argument (`grep claude README.md`). Two different known CLIs on one tty (a multi-tab terminal whose focused tab is unknown) now type the bare escaped path, the one form every known CLI accepts, instead of the bracketed form, restoring the parity the README documents (#481).

@@ -326,7 +326,7 @@ fi
 # once, and every comm-based classification silently sees only the root.
 FAKEBIN="$TMP/fakebin"
 mkdir -p "$FAKEBIN"
-for name in claude copilot aider opencode gemini; do
+for name in claude claude-code claudette copilot aider opencode gemini zsh vim; do
     printf '#!/bin/bash\nsleep "$@"\n' >"$FAKEBIN/$name"
     chmod +x "$FAKEBIN/$name"
 done
@@ -379,6 +379,25 @@ mixed_root=$!
 CHILD_PIDS+=("$mixed_root")
 sleep 0.3
 assert_eq "classify_cli: claude + copilot siblings -> plain" "plain" "$(classify_cli "$mixed_root")"
+
+# Shared contract fixtures (contract/ai-cli-fixtures.json): every case is a
+# set of sibling processes, one per leaf name, under one root.
+FIXTURES="$(cd "$(dirname "$SCRIPT")/.." && pwd)/contract/ai-cli-fixtures.json"
+fixture_count="$(jq '.cases | length' "$FIXTURES")"
+check "contract fixtures: file has cases" "$([ "${fixture_count:-0}" -gt 0 ] && echo 0 || echo 1)"
+for ((i = 0; i < fixture_count; i++)); do
+    fx_name="$(jq -r ".cases[$i].name" "$FIXTURES")"
+    fx_expect="$(jq -r ".cases[$i].expect" "$FIXTURES")"
+    fx_cmd=""
+    while IFS= read -r leaf; do
+        fx_cmd+="\"$FAKEBIN/$leaf\" 300 & "
+    done < <(jq -r ".cases[$i].leaves[]" "$FIXTURES")
+    setsid bash -c "${fx_cmd}wait" >/dev/null 2>&1 &
+    fx_root=$!
+    CHILD_PIDS+=("$fx_root")
+    sleep 0.3
+    assert_eq "contract fixture: $fx_name" "$fx_expect" "$(classify_cli "$fx_root")"
+done
 
 setsid sleep 300 >/dev/null 2>&1 &
 plain_root=$!

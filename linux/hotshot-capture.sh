@@ -339,6 +339,7 @@ children_fallback() { # $1 = pid
     return "$ok"
 }
 
+# Contract: contract/ai-cli-targets.json (replayed by the test suite).
 # A tree with both claude and a plain-path CLI is a multi-tab terminal server
 # whose focused tab is unknown; answer "plain" since every CLI accepts it.
 classify_cli() { # $1 = root pid; echoes "claude" | "plain" | "gemini" | "unknown"
@@ -347,7 +348,7 @@ classify_cli() { # $1 = root pid; echoes "claude" | "plain" | "gemini" | "unknow
         comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
         base="${comm##*/}"
         case "$base" in
-            claude) saw_claude=1 ;;
+            claude | claude-code) saw_claude=1 ;;
             copilot | aider | opencode) saw_plain=1 ;;
             gemini) saw_gemini=1 ;;
         esac
@@ -356,7 +357,7 @@ classify_cli() { # $1 = root pid; echoes "claude" | "plain" | "gemini" | "unknow
         while IFS= read -r -d '' tok || [ -n "$tok" ]; do
             leaf="${tok##*/}"
             case "$leaf" in
-                claude) saw_claude=1 ;;
+                claude | claude-code) saw_claude=1 ;;
                 copilot | aider | opencode) saw_plain=1 ;;
                 gemini) saw_gemini=1 ;;
             esac

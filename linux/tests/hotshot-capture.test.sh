@@ -384,11 +384,58 @@ for name in claude copilot aider opencode gemini "${fixture_leaves[@]}"; do
     chmod +x "$FAKEBIN/$name"
 done
 
+# Wait until the process tree rooted at $2 is visible to /proc instead of
+# sleeping a fixed 0.3s: readiness is detected, not guessed, so a tree that
+# is ready in a few milliseconds is not paid the full fixed wait. Ready means
+# the tree holds at least $3 processes (root included) and every remaining
+# argument is visible in it the way classify_cli reads a tree — as a
+# process's comm base name or the leaf name of one of its argv tokens. A
+# forked-but-not-yet-exec'd grandchild still carries the spawning shell's
+# argv, whose token leaves match no final name, so a site that waits on a
+# grandchild's name gates on the real exec. A site whose required name is
+# already a leaf of an argv the tree shows at spawn (an interpreter-wrapped
+# root, or a literal $FAKEBIN/<name> argument) may pass before a background
+# child has exec'd; that is consequence-free, because classify_cli applies
+# the identical rule to the identical argv, so the intermediate state
+# already classifies to the asserted value. The 10ms poll and the ~1s
+# ceiling (100 tries, plus per-iteration scan time) keep a tree that never
+# forms failing the check below — and the assert that follows — instead of
+# hanging the suite; that check's FAIL line goes to stderr so it stays
+# visible when wait_for_tree runs inside a command substitution
+# (spawn_tree), whose capture would otherwise swallow it and mangle the
+# echoed pid.
+wait_for_tree() { # $1 = label, $2 = root pid, $3 = min process count, $4.. = required names
+    local label="$1" root="$2" min="$3" tree pid comm tok names name ok try
+    shift 3
+    for ((try = 0; try < 100; try++)); do
+        ok=1
+        mapfile -t tree < <(descendants "$root" 2>/dev/null)
+        [ "${#tree[@]}" -ge "$min" ] || ok=0
+        if [ "$ok" = 1 ]; then
+            names=""
+            for pid in "${tree[@]}"; do
+                comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
+                names+="${comm##*/}"$'\n'
+                while IFS= read -r -d '' tok || [ -n "$tok" ]; do
+                    names+="${tok##*/}"$'\n'
+                done < <(cat "/proc/$pid/cmdline" 2>/dev/null || true)
+            done
+            for name in "$@"; do
+                grep -qxF "$name" <<<"$names" || { ok=0; break; }
+            done
+        fi
+        [ "$ok" = 1 ] && return 0
+        sleep 0.01
+    done
+    check "tree readiness: $label never became visible within ~1s" 1 >&2
+    return 1
+}
+
 spawn_tree() { # $1 = CLI binary to run as a grandchild; echoes root pid
     setsid bash -c "bash -c '\"$FAKEBIN/$1\" 300' & wait" >/dev/null 2>&1 &
     local pid=$!
     CHILD_PIDS+=("$pid")
-    sleep 0.3 # let the grandchild exec
+    wait_for_tree "$1 grandchild" "$pid" 2 "$1" # let the grandchild exec
     echo "$pid"
 }
 
@@ -411,26 +458,26 @@ assert_eq "classify_cli: gemini grandchild -> gemini" "gemini" "$(classify_cli "
 setsid bash -c "bash -c 'exec -a /opt/homebrew/bin/gemini sleep 300' & wait" >/dev/null 2>&1 &
 node_root=$!
 CHILD_PIDS+=("$node_root")
-sleep 0.3
+wait_for_tree "path-qualified gemini tree" "$node_root" 2 gemini
 assert_eq "classify_cli: path-qualified gemini argv -> gemini" "gemini" "$(classify_cli "$node_root")"
 
 setsid bash -c "bash -c 'exec -a gemini sleep 300' & bash -c 'exec -a opencode sleep 300' & wait" >/dev/null 2>&1 &
 gm_root=$!
 CHILD_PIDS+=("$gm_root")
-sleep 0.3
+wait_for_tree "gemini + opencode sibling tree" "$gm_root" 3 gemini opencode
 assert_eq "classify_cli: gemini + opencode siblings -> plain" "plain" "$(classify_cli "$gm_root")"
 
 setsid bash -c "bash -c 'exec -a gemini sleep 300' & bash -c 'exec -a claude sleep 300' & wait" >/dev/null 2>&1 &
 gc_root=$!
 CHILD_PIDS+=("$gc_root")
-sleep 0.3
+wait_for_tree "gemini + claude sibling tree" "$gc_root" 3 gemini claude
 assert_eq "classify_cli: gemini + claude siblings -> plain" "plain" "$(classify_cli "$gc_root")"
 
 # Two tabs under one terminal server: claude and copilot siblings -> plain.
 setsid bash -c "bash -c 'exec -a copilot sleep 300' & bash -c 'exec -a claude sleep 300' & wait" >/dev/null 2>&1 &
 mixed_root=$!
 CHILD_PIDS+=("$mixed_root")
-sleep 0.3
+wait_for_tree "claude + copilot sibling tree" "$mixed_root" 3 copilot claude
 assert_eq "classify_cli: claude + copilot siblings -> plain" "plain" "$(classify_cli "$mixed_root")"
 
 # Shared contract fixtures (contract/ai-cli-fixtures.json): every case is a
@@ -447,14 +494,15 @@ done < <(jq -r '.kinds[].names[]' "$TARGETS")
 for ((i = 0; i < fixture_count; i++)); do
     fx_name="$(jq -r ".cases[$i].name" "$FIXTURES")"
     fx_expect="$(jq -r ".cases[$i].expect" "$FIXTURES")"
+    mapfile -t fx_leaves < <(jq -r ".cases[$i].leaves[]" "$FIXTURES")
     fx_cmd=""
-    while IFS= read -r leaf; do
+    for leaf in "${fx_leaves[@]}"; do
         fx_cmd+="\"$FAKEBIN/$leaf\" 300 & "
-    done < <(jq -r ".cases[$i].leaves[]" "$FIXTURES")
+    done
     setsid bash -c "${fx_cmd}wait" >/dev/null 2>&1 &
     fx_root=$!
     CHILD_PIDS+=("$fx_root")
-    sleep 0.3
+    wait_for_tree "contract fixture $fx_name tree" "$fx_root" "$(( ${#fx_leaves[@]} + 1 ))" "${fx_leaves[@]}"
     assert_eq "contract fixture: $fx_name" "$fx_expect" "$(classify_cli "$fx_root")"
 done
 
@@ -471,7 +519,7 @@ chmod +x "$TMP/wrapbin/claude"
 setsid bash "$TMP/wrapbin/claude" >/dev/null 2>&1 &
 wrapped=$!
 CHILD_PIDS+=("$wrapped")
-sleep 0.2
+wait_for_tree "interpreter-wrapped claude tree" "$wrapped" 1 claude
 assert_eq "classify_cli: interpreter-wrapped claude (cmdline match) -> claude" \
     "claude" "$(classify_cli "$wrapped")"
 
@@ -1721,7 +1769,7 @@ for wrapped_cli in copilot aider opencode; do
     setsid bash "$TMP/wrapbin/$wrapped_cli" >/dev/null 2>&1 &
     wrapped=$!
     CHILD_PIDS+=("$wrapped")
-    sleep 0.2
+    wait_for_tree "interpreter-wrapped $wrapped_cli tree" "$wrapped" 1 "$wrapped_cli"
     assert_eq "classify_cli: interpreter-wrapped $wrapped_cli (cmdline match) -> plain" \
         "plain" "$(classify_cli "$wrapped")"
 done
@@ -1779,7 +1827,7 @@ assert_eq "e2e notify clipboard warning: notification reports the failure" \
 setsid bash "$TMP/wrapbin/claude" >/dev/null 2>&1 &
 wrapped_root=$!
 CHILD_PIDS+=("$wrapped_root")
-sleep 0.2
+wait_for_tree "interpreter-wrapped claude tree (e2e)" "$wrapped_root" 1 claude
 rm -f "$NOTIFYLOG"
 shot="$(run_e2e_stubs "$NOTIFYSTUBS" "$wrapped_root" --full)"
 rc=$?
@@ -1794,7 +1842,7 @@ assert_eq "e2e interpreter-wrapped claude: typed bracketed path" "[$shot] " "$(c
 setsid bash -c "bash -c 'exec -a copilot sleep 300' & bash -c 'exec -a claude sleep 300' & wait" >/dev/null 2>&1 &
 mixed_e2e_root=$!
 CHILD_PIDS+=("$mixed_e2e_root")
-sleep 0.3
+wait_for_tree "claude + copilot sibling tree (e2e)" "$mixed_e2e_root" 3 copilot claude
 mkdir -p "$TMP/spaced dir"
 rm -f "$NOTIFYLOG"
 shot="$(run_e2e_stubs "$NOTIFYSTUBS" "$mixed_e2e_root" --full --dir "$TMP/spaced dir")"
@@ -1827,14 +1875,14 @@ CLAUDE_DIR_ARG="$TMP/home/me/claude notes/tool.js"
 setsid bash -c 'exec -a "$0" sleep 300' "$CLAUDE_DIR_ARG" >/dev/null 2>&1 &
 arg_root=$!
 CHILD_PIDS+=("$arg_root")
-sleep 0.3
+wait_for_tree "'claude <x>' argument tree" "$arg_root" 1 sleep
 assert_eq "classify_cli: 'claude <x>' path component in an argument -> unknown" \
     "unknown" "$(classify_cli "$arg_root")"
 
 setsid bash -c '"$1" 300 & exec -a "$0" sleep 300' "$CLAUDE_DIR_ARG" "$FAKEBIN/copilot" >/dev/null 2>&1 &
 arg_root=$!
 CHILD_PIDS+=("$arg_root")
-sleep 0.3
+wait_for_tree "copilot sibling of a 'claude <x>' argument tree" "$arg_root" 2 copilot sleep
 assert_eq "classify_cli: copilot sibling of a 'claude <x>' argument -> plain" \
     "plain" "$(classify_cli "$arg_root")"
 
@@ -1843,7 +1891,7 @@ assert_eq "classify_cli: copilot sibling of a 'claude <x>' argument -> plain" \
 setsid bash -c '"$1" 300 & exec -a "$0" sleep 300' "$FAKEBIN/claude" "$FAKEBIN/claude" >/dev/null 2>&1 &
 nc_root=$!
 CHILD_PIDS+=("$nc_root")
-sleep 0.3
+wait_for_tree "no-children-files tree" "$nc_root" 2 claude sleep
 # The cat stubs are defined inside a subshell body, so they cannot leak into
 # the rest of the suite; at top level, shellcheck <= 0.10 also reports every
 # earlier `cat` in this file as SC2218 "function is only defined later".

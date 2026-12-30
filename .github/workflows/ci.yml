@@ -399,9 +399,35 @@ jobs:
           # fails the job (the schema-header-not-found,
           # header-type-mismatch and header-version-mismatch warnings all
           # still fail, so a broken generator cannot slip through).
-          $validateOutput = winget validate --manifest winget-manifest --disable-interactivity 2>&1 | Out-String
-          $validateExit = $LASTEXITCODE
-          Write-Host $validateOutput
+          # The runner's `winget` resolves through a WindowsApps
+          # app-execution alias that intermittently launches the client
+          # with its own alias path as the command word: winget prints
+          # `Unrecognized command: <alias path>`, its usage text, and
+          # exits 0x8A150002 (-1978335230, invalid command line) without
+          # validating anything (run 52772634187, a PR that changed
+          # nothing this step runs). That is a runner transient, not a
+          # manifest defect, so exactly it is retried below the same way
+          # the gallery installs above retry their transients; the
+          # warnings-and-exit checks after the loop still see only the
+          # last attempt's output, and every other warning and error
+          # still fails the job exactly as before.
+          $validateOutput = $null
+          $validateExit = 0
+          $attempt = 0
+          do {
+            $attempt++
+            $validateOutput = winget validate --manifest winget-manifest --disable-interactivity 2>&1 | Out-String
+            $validateExit = $LASTEXITCODE
+            Write-Host $validateOutput
+            $aliasLaunchGarbled = ($validateOutput -like '*Unrecognized command:*' -or
+                                   $validateExit -eq -1978335230)
+            if (-not $aliasLaunchGarbled) { break }
+            if ($attempt -ge 3) {
+              throw "winget validate failed with exit code $validateExit (WindowsApps alias launch failure on all $attempt attempts)"
+            }
+            Write-Warning "winget validate attempt $attempt hit the WindowsApps alias launch failure (exit $validateExit); retrying in $(10 * $attempt)s"
+            Start-Sleep -Seconds (10 * $attempt)
+          } while ($true)
           $unexpectedWarnings = @($validateOutput -split '\r?\n' |
             Where-Object { $_ -like 'Manifest Warning: *' -and
                             -not ($_.Contains('The schema header URL does not match the expected pattern') -and

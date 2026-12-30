@@ -48,8 +48,32 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(cli, .atPath)
     }
 
-    func testClassifyCommandsPrefersPlainPathWhenBothArePresent() {
+    func testClassifyCommandsAnswersPlainPathWhenClaudeAndPlainCliShareTheTTY() {
+        // Two different known CLIs on one tty is a multi-tab terminal whose
+        // focused tab is unknown; the plain path is the one form every CLI
+        // accepts — the rule the Linux and Windows ports already apply.
         XCTAssertEqual(classifyCommands(["/usr/local/bin/copilot", "/opt/homebrew/bin/claude"]), .plainPath)
+    }
+
+    func testClassifyCommandsMatchesInterpreterWrappedCommands() {
+        // `ps -o command=` has no argument boundaries, so a CLI name counts
+        // only at argv[0] or right after the interpreter that wraps it.
+        XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/claude"]), .claude)
+        XCTAssertEqual(classifyCommands(["python /usr/local/bin/copilot"]), .plainPath)
+        XCTAssertEqual(classifyCommands(["env gemini"]), .atPath)
+        XCTAssertEqual(classifyCommands(["env claude-code"]), .claude)
+    }
+
+    func testClassifyCommandsIgnoresCliNamesInsideArguments() {
+        // A CLI name that is only another command's argument (a directory in
+        // a path, a log file, a note being edited) must not classify, since
+        // `ps` output cannot be told apart from a real command name by
+        // content — only by position.
+        XCTAssertNil(classifyCommands(["vim ~/notes/claude"]))
+        XCTAssertNil(classifyCommands(["tail -f /var/log/copilot"]))
+        XCTAssertNil(classifyCommands(["grep gemini README.md"]))
+        XCTAssertNil(classifyCommands(["rsync -a server:~/opencode/ shots/"]))
+        XCTAssertNil(classifyCommands(["node --max-old-space-size=4096 /opt/homebrew/bin/claude"]))
     }
 
     /// Replays the shared golden fixtures every platform's suite loads.
@@ -71,6 +95,7 @@ final class HotshotCoreTests: XCTestCase {
             }
             XCTAssertEqual(got, c.expect, c.name)
         }
+    }
     }
 
     func testClassifyCommandsMatchesWholeTokenNamesOnly() {

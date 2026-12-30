@@ -14,6 +14,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Fixed
 
+- macOS: CLI detection on the target terminal's tty no longer classifies an AI CLI from a name that appears only inside another command's arguments (a `claude` directory in a path, an edited `copilot-notes.md`) — `ps -o command=` output is now matched only at positions that can name a command, the first token of a command line and the token after an interpreter such as `node`, `python3` or `env`, which is the same per-argument discipline the Linux and Windows classifiers apply. Two different known CLIs on one tty (a multi-tab terminal whose focused tab is unknown) now type the bare escaped path, the one form every known CLI accepts, instead of the bracketed form, restoring the parity the README documents (#481).
 - Windows: a failed clipboard rewrite after a capture now logs `WARN clipboard.rewrite_failed` with the exception type (the message only with `HOTSHOT_VERBOSE_LOGGING=1`), instead of a free-text `hotshot: could not rewrite the clipboard:` line with no severity or event name that filtering the capture log for `[WARN]` missed and that logged the raw exception text by default; `runbooks/injection-failure.md` documents it (#477).
 
 ## [0.3.1] - 2026-12-28

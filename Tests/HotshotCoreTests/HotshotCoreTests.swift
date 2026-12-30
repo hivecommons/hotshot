@@ -61,18 +61,35 @@ final class HotshotCoreTests: XCTestCase {
         XCTAssertEqual(classifyCommands(["node /opt/homebrew/bin/claude"]), .claude)
         XCTAssertEqual(classifyCommands(["python /usr/local/bin/copilot"]), .plainPath)
         XCTAssertEqual(classifyCommands(["env gemini"]), .atPath)
+        // Chained interpreters keep handing the position to the next token.
+        XCTAssertEqual(classifyCommands(["env node /opt/bin/gemini"]), .atPath)
+        // A flag or env assignment between the interpreter and the command
+        // consumes the command position (`ps` cannot tell it apart from a
+        // command name), so the session falls back to the historical
+        // bracketed default.
+        XCTAssertNil(classifyCommands(["env VAR=x gemini"]))
+        XCTAssertNil(classifyCommands(["python3 -u /opt/bin/aider"]))
+        XCTAssertNil(classifyCommands(["python3 -m aider"]))
     }
 
     func testClassifyCommandsIgnoresCliNamesInsideArguments() {
         // A CLI name that is only another command's argument (a directory in
         // a path, a log file, a note being edited) must not classify, since
         // `ps` output cannot be told apart from a real command name by
-        // content — only by position.
+        // content — only by position. The Linux and Windows per-argument
+        // reads still match a CLI name that forms a whole argument (the
+        // `grep gemini` line above classifies there); only a name embedded
+        // inside a larger argument is invisible to them.
         XCTAssertNil(classifyCommands(["vim ~/notes/claude"]))
         XCTAssertNil(classifyCommands(["tail -f /var/log/copilot"]))
         XCTAssertNil(classifyCommands(["grep gemini README.md"]))
         XCTAssertNil(classifyCommands(["rsync -a server:~/opencode/ shots/"]))
         XCTAssertNil(classifyCommands(["node --max-old-space-size=4096 /opt/homebrew/bin/claude"]))
+        XCTAssertNil(classifyCommands(["echo my claude notes"]))
+        XCTAssertNil(classifyCommands(["cp /Users/me/My Shots/claude shots/ /tmp/"]))
+        // A wrapper that is not a known interpreter never opens a command
+        // position; the caller falls back to the historical default.
+        XCTAssertNil(classifyCommands(["sudo /opt/bin/claude"]))
     }
 
     func testClassifyCommandsMatchesWholeTokenNamesOnly() {

@@ -46,11 +46,13 @@ let commandInterpreterNames: Set<String> = ["node", "python", "python3", "env"]
 /// Classify the commands running on a tty. `ps -o command=` carries no
 /// argument boundaries, so a token is matched only at a position that can
 /// name a command: the first token of a command line, or the token directly
-/// after a known interpreter (`node`, `python3`, `env`, …) — the positions
-/// the Linux and Windows per-argument classifiers read from
-/// `/proc/<pid>/cmdline` and a quote-aware `CommandLine` split. A CLI name
-/// that appears only inside another command's arguments (a `claude`
-/// directory in a path, an edited `copilot-notes.md`) no longer classifies.
+/// after a known interpreter (`node`, `python3`, `env`, …). That rule is
+/// stricter than the Linux and Windows classifiers, which read per-argument
+/// argv from `/proc/<pid>/cmdline` and a quote-aware `CommandLine` split and
+/// match a CLI name in any whole argument — `grep claude README.md` still
+/// classifies there, while only a name embedded inside a larger argument
+/// (a `claude` directory in a path, an edited `copilot-notes.md`) is
+/// invisible to them. Such embedded names no longer classify here either.
 ///
 /// Two different known CLIs on one tty mean a multi-tab terminal whose
 /// focused tab is unknown; the answer is `.plainPath`, the one form every

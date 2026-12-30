@@ -20,11 +20,12 @@ the macOS app, Linux script, and Windows helper.
 ## Near term
 
 1. **Package distribution:** extend first-class install paths beyond Homebrew
-   on macOS. The Windows winget package is tracked in #422: the installer and
-   release pipeline shipped in v0.3.0, and the manifest is submitted as
-   [microsoft/winget-pkgs#517331](https://github.com/microsoft/winget-pkgs/pull/517331).
-   The install docs follow once it merges. Linux distro packages are the
-   follow-on candidate after that.
+   on macOS. A Windows winget package is not planned: #422 was closed as not
+   supported, and the manifest submission
+   ([microsoft/winget-pkgs#517331](https://github.com/microsoft/winget-pkgs/pull/517331))
+   is unmerged. The per-user MSI shipped in v0.3.0 and `windows/install.ps1`
+   remain the Windows install paths. Linux distro packages are the
+   follow-on candidate.
 2. **Cross-platform parity (consistent behavior):** keep Linux Wayland/X11
    (Linux display systems) and Windows behavior aligned
    with macOS for clipboard modes, typed injection, warning paths, and safe

@@ -1607,9 +1607,14 @@ Describe 'Invoke-HotshotUpdate (script install)' {
         $beforeModule = [System.IO.File]::ReadAllText($f.ModulePath)
         # The staging copy of the rename-based replace (#554): a Copy-Item
         # whose destination is the "<name>.new" file beside the installed
-        # one (backup copies land elsewhere and stay real).
-        Mock Copy-Item -ModuleName HotshotCapture -ParameterFilter { $Destination -like '*.new' } {
-            throw [System.IO.IOException]::new('disk full')
+        # one fails; every other Copy-Item the module makes (the staged
+        # release's own copy, the backups, the restore) is passed through
+        # to the real cmdlet, module-qualified so the mock cannot recurse.
+        Mock Copy-Item -ModuleName HotshotCapture {
+            if ("$Destination" -like '*.new') {
+                throw [System.IO.IOException]::new('disk full')
+            }
+            Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters
         }
         $code = Invoke-FixtureUpdate
         $code | Should -Be 1

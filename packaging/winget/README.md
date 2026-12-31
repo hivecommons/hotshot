@@ -34,7 +34,12 @@ in CI building and validating against it.
   `The schema header URL does not match the expected pattern` on a manifest
   spec version newer than its newest embedded schema; the warning is a
   client artifact (the generated header matches what winget-pkgs manifests
-  carry), and the CI validate step tolerates exactly that one.
+  carry), and the CI validate step tolerates exactly that one. The step also
+  retries the invocation (up to 3 times) when the runner's `winget`
+  WindowsApps app-execution alias intermittently launches the client with
+  its own alias path as the command word — `Unrecognized command: <alias
+  path>`, exit 0x8A150002, nothing validated — a runner transient, not a
+  manifest defect (#537).
 
 ## CI and the release flow
 

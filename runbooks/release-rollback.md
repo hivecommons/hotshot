@@ -1,6 +1,6 @@
 # Runbook: rolling back to a known-good hotshot build
 
-On macOS hotshot is built from source on each machine (`scripts/build.sh`, or `scripts/bundle.sh` for an app bundle; both stamp the `git describe` version into the binary so the Verify step below can name the build). Linux and Windows install scripts from a checkout, and from v0.3.0 each GitHub Release also carries a Windows MSI. Releases are tagged `v`-prefixed semver versions (starting at v0.1.0) on GitHub, but there is no auto-updater, so a bad change only reaches a machine when its user pulls and reinstalls, upgrades through Homebrew, or runs a newer MSI. Rolling back means checking out the previous tag (or, between releases, an earlier commit) and reinstalling it on that machine.
+On macOS hotshot is built from source on each machine (`scripts/build.sh`, or `scripts/bundle.sh` for an app bundle; both stamp the `git describe` version into the binary so the Verify step below can name the build). Linux and Windows install scripts from a checkout, and from v0.3.0 each GitHub Release also carries a Windows MSI. Releases are tagged `v`-prefixed semver versions (starting at v0.1.0) on GitHub, and nothing updates by itself, so a bad change only reaches a machine when its user pulls and reinstalls, upgrades through Homebrew, runs a newer MSI, or accepts the update the macOS menu offers. That menu offers the latest published GitHub Release to every running copy within a day, so pull a bad release back quickly. Rolling back means checking out the previous tag (or, between releases, an earlier commit) and reinstalling it on that machine.
 
 Releases are cut automatically: when a release-notes PR merges (entries move from `[Unreleased]` into a new version section of `CHANGELOG.md`), the Release workflow tags that commit, publishes the GitHub Release, and opens the Homebrew tap formula bump PR (see CONTRIBUTING.md, "Releases"). To pull back a bad release, fix forward: merge the fix to `main`, then merge a new release-notes PR to cut the next release; the next tap bump pins that tag. Delete the bad GitHub Release and its tag (`git push origin :refs/tags/vX.Y.Z`) only in the same step as, or after, that release-notes PR merges. While the bad version's section is still the newest released section in `CHANGELOG.md`, the Release workflow re-tags and re-publishes it (and rebuilds its MSI) on the next merge that touches `CHANGELOG.md`, so deleting the tag first just brings the bad release back. If the bad release must disappear before a fix is ready, also disable the Release workflow (Actions → the "Release" workflow defined in `.github/workflows/release.yml` → Disable workflow; the MSI workflow in `.github/workflows/release-windows.yml` shares the name "Release" and can stay enabled) until the replacement release-notes PR merges.
 
@@ -35,6 +35,22 @@ gh api repos/hivecommons/homebrew-hive/contents/Formula/hotshot.rb -H 'Accept: a
 - After a pull and rebuild, the symptoms in [injection-failure.md](injection-failure.md) appear: screenshots are captured but nothing lands in the terminal, or diagnostics such as `watcher.open_failed` or `applescript.error` appear that did not before.
 - `hotshot` does not show a menu-bar icon, or logs no `app.launched` event.
 - CI on `main` is red for the commit that was built (`gh run list --repo hivecommons/hotshot --branch main`).
+
+## When an update from the macOS menu went wrong
+
+The menu's update keeps the old copy until the new one has started and reported its version, and puts it back otherwise, so a failed update normally leaves the user on the version they had. Everything the update ran is in `~/Library/Logs/Hotshot/update.log`. The log can contain local paths; review it before attaching it anywhere.
+
+| Event | Meaning | Action |
+|---|---|---|
+| `update.available` | The daily check found a newer release; the detail names it. | Not a fault. |
+| `update.check_failed` (warn) | The releases address could not be reached or gave an unusable answer. The detail is the system error code. The next check is a day later. | Not a fault when offline. To check again sooner, quit hotshot and clear the time of the last check: `defaults delete io.hivecommons.hotshot hotshotLastUpdateCheck` for the app, `defaults delete hotshot hotshotLastUpdateCheck` for the Homebrew command. |
+| `update.started` | The user confirmed the update; the detail names the release. | Expect `update.installed` or `update.failed` within a few minutes. |
+| `update.installed` | The new version is running and the old copy is quitting. | Not a fault. If screenshots stop arriving afterwards, macOS wants Accessibility granted again: remove Hotshot from System Settings > Privacy & Security > Accessibility and add it again. |
+| `update.failed` (error) | The update stopped. The detail names the release and the step: `preparing`, `downloading`, `building`, `checking` or `restarting`. The old copy keeps running. | Read the end of the update log. For `preparing` on Homebrew, check that the tap has the release ([above](#when-a-release-cut-but-a-channel-is-missing)). For `building`, build the tag by hand as in [Contain](#contain) to see the error. For `restarting`, the new version did not start: treat the release as bad. |
+
+If hotshot was interrupted between removing the old app and starting the new one, the old app is at `~/Library/Application Support/Hotshot/update/Hotshot.app`: move it back to Applications. For Homebrew, run `brew reinstall hivecommons/hive/hotshot`.
+
+The menu offers the bad release again after a rollback. Until a fixed release is out, turn off "Check for updates" in the menu.
 
 ## Contain
 

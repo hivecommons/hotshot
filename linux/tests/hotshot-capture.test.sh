@@ -491,6 +491,24 @@ while IFS= read -r spec_name; do
     jq -e --arg n "$spec_name" '[.cases[].leaves[]] | any(. == $n)' "$FIXTURES" >/dev/null && ok=0
     check "contract fixtures: kinds name '$spec_name' appears in a fixture leaf" "$ok"
 done < <(jq -r '.kinds[].names[]' "$TARGETS")
+# The reverse direction of the loop above: the fixtures only carry contract
+# names, so a name added to classify_cli's case blocks without a contract
+# edit replays green on every platform while the Swift and PowerShell
+# classifiers keep answering "unknown" for that executable. Every name the
+# case blocks compare must therefore be declared in the contract's kinds.
+mapfile -t case_names < <(
+    extract_fn classify_cli \
+        | sed -n 's/^ *\([a-z0-9][a-z0-9| -]*\)) saw_[a-z]*=1 ;;$/\1/p' \
+        | tr '|' '\n' | tr -d ' ' | sort -u
+)
+ok=1
+[ "${#case_names[@]}" -gt 0 ] && ok=0
+check "classify_cli: case blocks name at least one AI CLI" "$ok"
+for impl_name in "${case_names[@]}"; do
+    ok=1
+    jq -e --arg n "$impl_name" '[.kinds[].names[]] | any(. == $n)' "$TARGETS" >/dev/null && ok=0
+    check "classify_cli: case-block name '$impl_name' is declared in the contract kinds" "$ok"
+done
 for ((i = 0; i < fixture_count; i++)); do
     fx_name="$(jq -r ".cases[$i].name" "$FIXTURES")"
     fx_expect="$(jq -r ".cases[$i].expect" "$FIXTURES")"

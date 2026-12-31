@@ -551,6 +551,26 @@ function Get-HotshotUpdateTimeout {
     return 10
 }
 
+# The releases every version command asks (anonymous HTTPS, this project's
+# own). One definition: Get-HotshotLatestRelease and Invoke-HotshotUpdate
+# both default their $ApiUrl to it, and the entry script's -CheckUpdate error
+# names the same URL.
+$script:HotshotReleasesApiUrl = 'https://api.github.com/repos/hivecommons/hotshot/releases/latest'
+
+# Windows PowerShell 5.1 negotiates TLS 1.0 by default, which GitHub refuses;
+# ask for TLS 1.2 before any request the version commands make. One
+# definition both request paths (the release read and the file download)
+# call, so they cannot drift apart.
+function Set-HotshotTls12 {
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Only ORs TLS 1.2 into the protocol list the version commands already use.')]
+    param()
+
+    [Net.ServicePointManager]::SecurityProtocol = `
+        [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+}
+
 # Compare two dotted numeric versions field by field (#543): returns '<',
 # '=' or '>' rather than a boolean, which cannot carry all three states.
 # Missing trailing fields count as 0, so 0.3 equals 0.3.0. The callers pass
@@ -657,7 +677,7 @@ function Get-HotshotInstalledVersion {
 function Get-HotshotLatestRelease {
     [CmdletBinding()]
     param(
-        [string]$ApiUrl = 'https://api.github.com/repos/hivecommons/hotshot/releases/latest',
+        [string]$ApiUrl = $script:HotshotReleasesApiUrl,
         [int]$TimeoutSec = 0,
         [scriptblock]$FetchJson
     )
@@ -666,10 +686,7 @@ function Get-HotshotLatestRelease {
     if (-not $FetchJson) {
         $FetchJson = {
             param([string]$Uri, [int]$Timeout)
-            # Windows PowerShell 5.1 negotiates TLS 1.0 by default, which
-            # GitHub refuses; ask for TLS 1.2 before the request.
-            [Net.ServicePointManager]::SecurityProtocol = `
-                [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            Set-HotshotTls12
             Invoke-RestMethod -Uri $Uri -TimeoutSec $Timeout -ErrorAction Stop
         }
     }
@@ -753,8 +770,7 @@ function Save-HotshotHttpsFile {
     )
 
     if ($TimeoutSec -le 0) { $TimeoutSec = Get-HotshotUpdateTimeout }
-    [Net.ServicePointManager]::SecurityProtocol = `
-        [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Set-HotshotTls12
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -Uri $Url -OutFile $OutFile -TimeoutSec $TimeoutSec -ErrorAction Stop
 }
@@ -776,6 +792,23 @@ function Invoke-HotshotVersionProbe {
     $ErrorActionPreference = 'Continue'
     $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Path -Version 2>$null)
     return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = "$(@($out))" }
+}
+
+# Default collaborators the update commands share, defined once so the
+# stager's and the updater's copies cannot drift apart: Invoke-HotshotUpdate
+# resolves them (these, or the scriptblocks its caller passed) and hands them
+# down to Get-HotshotStagedRelease; the tests inject their own.
+$script:HotshotDownloadFile = {
+    param([string]$Url, [string]$OutFile, [int]$Timeout)
+    Save-HotshotHttpsFile -Url $Url -OutFile $OutFile -TimeoutSec $Timeout
+}
+$script:HotshotExpandArchive = {
+    param([string]$Zip, [string]$Destination)
+    Expand-Archive -Path $Zip -DestinationPath $Destination -ErrorAction Stop
+}
+$script:HotshotRunScript = {
+    param([string]$Path)
+    Invoke-HotshotVersionProbe -Path $Path
 }
 
 # Downloads a release's source archive, unpacks windows\ from it, stamps the
@@ -801,24 +834,9 @@ function Get-HotshotStagedRelease {
     )
 
     if ($TimeoutSec -le 0) { $TimeoutSec = Get-HotshotUpdateTimeout }
-    if (-not $DownloadFile) {
-        $DownloadFile = {
-            param([string]$Url, [string]$OutFile, [int]$Timeout)
-            Save-HotshotHttpsFile -Url $Url -OutFile $OutFile -TimeoutSec $Timeout
-        }
-    }
-    if (-not $ExpandArchive) {
-        $ExpandArchive = {
-            param([string]$Zip, [string]$Destination)
-            Expand-Archive -Path $Zip -DestinationPath $Destination -ErrorAction Stop
-        }
-    }
-    if (-not $RunScript) {
-        $RunScript = {
-            param([string]$Path)
-            Invoke-HotshotVersionProbe -Path $Path
-        }
-    }
+    if (-not $DownloadFile) { $DownloadFile = $script:HotshotDownloadFile }
+    if (-not $ExpandArchive) { $ExpandArchive = $script:HotshotExpandArchive }
+    if (-not $RunScript) { $RunScript = $script:HotshotRunScript }
     New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
 
     # The "Source (zip)" asset of the release's tag, over HTTPS from this
@@ -919,7 +937,7 @@ function Invoke-HotshotUpdate {
         [Parameter(Mandatory = $true)] [string]$ScriptPath,
         [Parameter(Mandatory = $true)] [string]$ModulePath,
         [AllowEmptyString()] [string]$ScriptVersion = 'dev',
-        [string]$ApiUrl = 'https://api.github.com/repos/hivecommons/hotshot/releases/latest',
+        [string]$ApiUrl = $script:HotshotReleasesApiUrl,
         [int]$TimeoutSec = 0,
         [scriptblock]$GetMsiInstall,
         [scriptblock]$GetLatestRelease,
@@ -941,24 +959,9 @@ function Invoke-HotshotUpdate {
             Get-HotshotLatestRelease -ApiUrl $Url -TimeoutSec $Timeout
         }
     }
-    if (-not $DownloadFile) {
-        $DownloadFile = {
-            param([string]$Url, [string]$OutFile, [int]$Timeout)
-            Save-HotshotHttpsFile -Url $Url -OutFile $OutFile -TimeoutSec $Timeout
-        }
-    }
-    if (-not $ExpandArchive) {
-        $ExpandArchive = {
-            param([string]$Zip, [string]$Destination)
-            Expand-Archive -Path $Zip -DestinationPath $Destination -ErrorAction Stop
-        }
-    }
-    if (-not $RunScript) {
-        $RunScript = {
-            param([string]$Path)
-            Invoke-HotshotVersionProbe -Path $Path
-        }
-    }
+    if (-not $DownloadFile) { $DownloadFile = $script:HotshotDownloadFile }
+    if (-not $ExpandArchive) { $ExpandArchive = $script:HotshotExpandArchive }
+    if (-not $RunScript) { $RunScript = $script:HotshotRunScript }
     if (-not $RunMsi) {
         # msiexec /i or /x with the package path, silent, per-user — the
         # same invocation the CI packaging job uses, which needs no

@@ -13,13 +13,14 @@ BeforeAll {
     # injectable collaborators that stand in for the network, the archive, the
     # child -Version probe and msiexec. Nothing here touches the real registry,
     # %LOCALAPPDATA% or the network.
+    $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
     function New-HotshotUpdateFixture {
         param(
             [string]$InstalledVersion = '0.3.1',
-            [string]$Ahk = $false
+            [switch]$Ahk
         )
         $fixture = @{ TempRoot = (New-Item -ItemType Directory -Force -Path (Join-Path ([IO.Path]::GetTempPath()) ('hotshot-update-tests-' + [guid]::NewGuid()))).FullName }
-        $windowsDir = Split-Path -Parent $PSScriptRoot
+        $windowsDir = $script:FixtureWindowsDir
         $fixture.InstallDir = Join-Path $fixture.TempRoot 'installed'
         New-Item -ItemType Directory -Force -Path $fixture.InstallDir | Out-Null
         $text = Set-HotshotVersionStamp -Text ([System.IO.File]::ReadAllText((Join-Path $windowsDir 'hotshot-capture.ps1'))) -Version $InstalledVersion
@@ -34,6 +35,7 @@ BeforeAll {
         $fixture.Downloads = [System.Collections.ArrayList]::new()
         $fixture.Probes = [System.Collections.ArrayList]::new()
         $fixture.ProbeOutput = 'hotshot 0.3.2'
+        $fixture.ScriptVersion = '0.3.1'
         $fixture.MsiRuns = [System.Collections.ArrayList]::new()
         $fixture.MsiExitCode = 0
         $fixture.LatestVersion = '0.3.2'
@@ -43,6 +45,8 @@ BeforeAll {
         $fixture.MsiVersion = '0.3.1'
         $fixture.MsiMachine = $false
         $fixture.Sha256 = ''
+        $fixture.FakeMsi = $null
+        $fixture.FakeMsiHash = ''
 
         # The fake "release archive": the real windows scripts, laid out the way
         # Expand-Archive leaves GitHub's source zip (a release-named root).
@@ -55,6 +59,65 @@ BeforeAll {
             Copy-Item (Join-Path $script:FixtureWindowsDir 'hotshot.ahk') $win
         }
         return $fixture
+    }
+
+    # One driver for every Invoke-HotshotUpdate test, so the collaborator
+    # table exists once instead of once per Describe: it reads the current
+    # fixture ($script:Fixture, rebuilt by each Describe's BeforeEach), a
+    # Describe shapes the update by setting fixture fields (MsiInstalled,
+    # MsiExitCode, FakeMsi, ...) before the call, and a test replaces any
+    # single collaborator by passing it in $Overrides.
+    function Invoke-FixtureUpdate {
+        param([hashtable]$Overrides = @{})
+        $f = $script:Fixture
+        $update = @{
+            ScriptPath      = $f.ScriptPath
+            ModulePath      = $f.ModulePath
+            ScriptVersion   = $f.ScriptVersion
+            TimeoutSec      = 6
+            GetMsiInstall   = { [pscustomobject]@{ Installed = $script:Fixture.MsiInstalled; Version = $script:Fixture.MsiVersion; Machine = $script:Fixture.MsiMachine } }
+            GetLatestRelease = {
+                param([string]$Url, [int]$Timeout)
+                [pscustomobject]@{ Version = $script:Fixture.LatestVersion; MsiUrl = $script:Fixture.MsiUrl; MsiSha256Url = $script:Fixture.MsiSha256Url }
+            }
+            DownloadFile    = {
+                param([string]$Url, [string]$OutFile, [int]$Timeout)
+                [void]$script:Fixture.Downloads.Add($Url)
+                if ($script:Fixture.FakeMsi) {
+                    if ($Url -like '*.sha256') {
+                        $hash = $script:Fixture.FakeMsiHash
+                        if ($script:Fixture.Sha256) { $hash = $script:Fixture.Sha256 }
+                        Set-Content -Path $OutFile -Value "$hash  hotshot-0.3.2-x64.msi"
+                    } else {
+                        Copy-Item -LiteralPath $script:Fixture.FakeMsi -Destination $OutFile
+                    }
+                } else {
+                    Set-Content -Path $OutFile -Value 'fake-download'
+                }
+            }
+            ExpandArchive   = $f.ExpandArchive
+            RunScript       = {
+                param([string]$Path)
+                [void]$script:Fixture.Probes.Add($Path)
+                [pscustomobject]@{ ExitCode = 0; Output = $script:Fixture.ProbeOutput }
+            }
+            RunMsi          = {
+                param([string]$MsiPath, [switch]$Uninstall)
+                if ($script:Fixture.FakeMsi) {
+                    $verb = 'i'
+                    if ($Uninstall) { $verb = 'x' }
+                    [void]$script:Fixture.MsiRuns.Add("${verb}:$MsiPath")
+                    # A successful install is what flips the recorded version.
+                    if (-not $Uninstall -and $script:Fixture.MsiExitCode -eq 0) { $script:Fixture.MsiVersion = $script:Fixture.LatestVersion }
+                }
+                return $script:Fixture.MsiExitCode
+            }
+            WriteOut        = { param([string]$Line) [void]$script:Fixture.Out.Add($Line) }
+            WriteErr        = { param([string]$Line) [void]$script:Fixture.Err.Add($Line) }
+            TempRoot        = (Join-Path $f.TempRoot 'work')
+        }
+        foreach ($key in $Overrides.Keys) { $update[$key] = $Overrides[$key] }
+        Invoke-HotshotUpdate @update
     }
 }
 
@@ -1306,7 +1369,6 @@ Describe 'Set-HotshotVersionStamp' {
 Describe 'Get-HotshotStagedRelease' {
     BeforeEach {
         $script:Fixture = New-HotshotUpdateFixture
-        $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
     }
 
     AfterEach {
@@ -1411,54 +1473,56 @@ Describe 'Get-HotshotStagedRelease' {
         $staged.Ok | Should -BeFalse
         $staged.Reason | Should -Match 'did not verify'
     }
+
+    It 'fails with a reason when the archive has no HotshotCapture.psm1' {
+        $staged = Get-HotshotStagedRelease -Version '0.3.2' -TempRoot $script:Fixture.TempRoot `
+            -DownloadFile { param([string]$Url, [string]$OutFile, [int]$Timeout) Set-Content -Path $OutFile -Value 'fake-zip' } `
+            -ExpandArchive {
+                param([string]$Zip, [string]$Destination)
+                $win = Join-Path (Join-Path $Destination 'hotshot-0.3.2') 'windows'
+                New-Item -ItemType Directory -Force -Path $win | Out-Null
+                Copy-Item (Join-Path $script:FixtureWindowsDir 'hotshot-capture.ps1') $win
+            } `
+            -RunScript { param([string]$Path) [pscustomobject]@{ ExitCode = 0; Output = 'hotshot 0.3.2' } }
+
+        $staged.Ok | Should -BeFalse
+        $staged.Reason | Should -Match 'no windows\\hotshot-capture\.ps1 or no HotshotCapture\.psm1'
+    }
+
+    It 'fails with a reason when unpacking leaves no extraction directory' {
+        $staged = Get-HotshotStagedRelease -Version '0.3.2' -TempRoot $script:Fixture.TempRoot `
+            -DownloadFile { param([string]$Url, [string]$OutFile, [int]$Timeout) Set-Content -Path $OutFile -Value 'fake-zip' } `
+            -ExpandArchive {
+                param([string]$Zip, [string]$Destination)
+                # an "unpack" that silently does nothing
+            } `
+            -RunScript { param([string]$Path) [pscustomobject]@{ ExitCode = 0; Output = 'hotshot 0.3.2' } }
+
+        $staged.Ok | Should -BeFalse
+        $staged.Reason | Should -Match 'could not unpack'
+    }
+
+    It 'fails with a reason when unpacking throws' {
+        $staged = Get-HotshotStagedRelease -Version '0.3.2' -TempRoot $script:Fixture.TempRoot `
+            -DownloadFile { param([string]$Url, [string]$OutFile, [int]$Timeout) Set-Content -Path $OutFile -Value 'fake-zip' } `
+            -ExpandArchive {
+                param([string]$Zip, [string]$Destination)
+                throw [System.IO.IOException]::new('bad zip')
+            } `
+            -RunScript { param([string]$Path) [pscustomobject]@{ ExitCode = 0; Output = 'hotshot 0.3.2' } }
+
+        $staged.Ok | Should -BeFalse
+        $staged.Reason | Should -Match 'could not unpack the v0\.3\.2 release archive \(IOException\)'
+    }
 }
 
 Describe 'Invoke-HotshotUpdate (script install)' {
     BeforeEach {
         $script:Fixture = New-HotshotUpdateFixture
-        $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
     }
 
     AfterEach {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:Fixture.TempRoot
-    }
-
-    BeforeAll {
-        function Invoke-FixtureUpdate {
-            param([hashtable]$Overrides = @{})
-            $f = $script:Fixture
-            $update = @{
-                ScriptPath      = $f.ScriptPath
-                ModulePath      = $f.ModulePath
-                ScriptVersion   = '0.3.1'
-                TimeoutSec      = 6
-                GetMsiInstall   = { [pscustomobject]@{ Installed = $script:Fixture.MsiInstalled; Version = $script:Fixture.MsiVersion; Machine = $script:Fixture.MsiMachine } }
-                GetLatestRelease = {
-                    param([string]$Url, [int]$Timeout)
-                    [pscustomobject]@{ Version = $script:Fixture.LatestVersion; MsiUrl = $script:Fixture.MsiUrl; MsiSha256Url = $script:Fixture.MsiSha256Url }
-                }
-                DownloadFile    = {
-                    param([string]$Url, [string]$OutFile, [int]$Timeout)
-                    [void]$script:Fixture.Downloads.Add($Url)
-                    Set-Content -Path $OutFile -Value 'fake-download'
-                }
-                ExpandArchive   = $f.ExpandArchive
-                RunScript       = {
-                    param([string]$Path)
-                    [void]$script:Fixture.Probes.Add($Path)
-                    [pscustomobject]@{ ExitCode = 0; Output = $script:Fixture.ProbeOutput }
-                }
-                RunMsi          = {
-                    param([string]$MsiPath, [switch]$Uninstall)
-                    return $script:Fixture.MsiExitCode
-                }
-                WriteOut        = { param([string]$Line) [void]$script:Fixture.Out.Add($Line) }
-                WriteErr        = { param([string]$Line) [void]$script:Fixture.Err.Add($Line) }
-                TempRoot        = (Join-Path $f.TempRoot 'work')
-            }
-            foreach ($key in $Overrides.Keys) { $update[$key] = $Overrides[$key] }
-            Invoke-HotshotUpdate @update
-        }
     }
 
     It 'does nothing for a development copy' {
@@ -1496,7 +1560,7 @@ Describe 'Invoke-HotshotUpdate (script install)' {
     }
 
     It 'replaces hotshot.ahk too when the install has one' {
-        $script:Fixture = New-HotshotUpdateFixture -Ahk $true
+        $script:Fixture = New-HotshotUpdateFixture -Ahk
         $f = $script:Fixture
         (Invoke-FixtureUpdate) | Should -Be 0
         (Join-Path $f.InstallDir 'hotshot.ahk') | Should -Exist
@@ -1553,7 +1617,7 @@ Describe 'Invoke-HotshotUpdate (script install)' {
 Describe 'Invoke-HotshotUpdate (MSI install)' {
     BeforeEach {
         $script:Fixture = New-HotshotUpdateFixture
-        $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
+        $script:Fixture.ScriptVersion = 'dev'
         $script:Fixture.MsiInstalled = $true
         # The staged copy's -Version consults the still-installed package's
         # record (0.3.1), so that is what the default probe reports; the
@@ -1561,62 +1625,13 @@ Describe 'Invoke-HotshotUpdate (MSI install)' {
         $script:Fixture.ProbeOutput = 'hotshot 0.3.1'
         # The fake package the download collaborator serves, and the SHA-256
         # published next to it (wrong on purpose in the mismatch test).
-        $script:FakeMsi = Join-Path $script:Fixture.TempRoot 'fake.msi'
-        Set-Content -Path $script:FakeMsi -Value 'fake-msi-bytes'
-        $script:Fixture.FakeMsiHash = (Get-FileHash -Path $script:FakeMsi -Algorithm SHA256).Hash
+        $script:Fixture.FakeMsi = Join-Path $script:Fixture.TempRoot 'fake.msi'
+        Set-Content -Path $script:Fixture.FakeMsi -Value 'fake-msi-bytes'
+        $script:Fixture.FakeMsiHash = (Get-FileHash -Path $script:Fixture.FakeMsi -Algorithm SHA256).Hash
     }
 
     AfterEach {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:Fixture.TempRoot
-    }
-
-    BeforeAll {
-        function Invoke-FixtureUpdate {
-            param([hashtable]$Overrides = @{})
-            $f = $script:Fixture
-            $update = @{
-                ScriptPath      = $f.ScriptPath
-                ModulePath      = $f.ModulePath
-                ScriptVersion   = 'dev'
-                TimeoutSec      = 6
-                GetMsiInstall   = { [pscustomobject]@{ Installed = $script:Fixture.MsiInstalled; Version = $script:Fixture.MsiVersion; Machine = $script:Fixture.MsiMachine } }
-                GetLatestRelease = {
-                    param([string]$Url, [int]$Timeout)
-                    [pscustomobject]@{ Version = $script:Fixture.LatestVersion; MsiUrl = $script:Fixture.MsiUrl; MsiSha256Url = $script:Fixture.MsiSha256Url }
-                }
-                DownloadFile    = {
-                    param([string]$Url, [string]$OutFile, [int]$Timeout)
-                    [void]$script:Fixture.Downloads.Add($Url)
-                    if ($Url -like '*.sha256') {
-                        $hash = $script:Fixture.FakeMsiHash
-                        if ($script:Fixture.Sha256) { $hash = $script:Fixture.Sha256 }
-                        Set-Content -Path $OutFile -Value "$hash  hotshot-0.3.2-x64.msi"
-                    } else {
-                        Copy-Item -LiteralPath $script:FakeMsi -Destination $OutFile
-                    }
-                }
-                ExpandArchive   = $f.ExpandArchive
-                RunScript       = {
-                    param([string]$Path)
-                    [void]$script:Fixture.Probes.Add($Path)
-                    [pscustomobject]@{ ExitCode = 0; Output = $script:Fixture.ProbeOutput }
-                }
-                RunMsi          = {
-                    param([string]$MsiPath, [switch]$Uninstall)
-                    $verb = 'i'
-                    if ($Uninstall) { $verb = 'x' }
-                    [void]$script:Fixture.MsiRuns.Add("${verb}:$MsiPath")
-                    # A successful install is what flips the recorded version.
-                    if (-not $Uninstall -and $script:Fixture.MsiExitCode -eq 0) { $script:Fixture.MsiVersion = $script:Fixture.LatestVersion }
-                    return $script:Fixture.MsiExitCode
-                }
-                WriteOut        = { param([string]$Line) [void]$script:Fixture.Out.Add($Line) }
-                WriteErr        = { param([string]$Line) [void]$script:Fixture.Err.Add($Line) }
-                TempRoot        = (Join-Path $f.TempRoot 'work')
-            }
-            foreach ($key in $Overrides.Keys) { $update[$key] = $Overrides[$key] }
-            Invoke-HotshotUpdate @update
-        }
     }
 
     It 'installs the verified release package and confirms the new version' {
@@ -1715,49 +1730,9 @@ Describe 'Invoke-HotshotUpdate (MSI install)' {
     }
 }
 
-Describe 'Get-HotshotStagedRelease (more archive shapes)' {
-    BeforeEach {
-        $script:Fixture = New-HotshotUpdateFixture
-        $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
-    }
-
-    AfterEach {
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:Fixture.TempRoot
-    }
-
-    It 'fails with a reason when the archive has no HotshotCapture.psm1' {
-        $staged = Get-HotshotStagedRelease -Version '0.3.2' -TempRoot $script:Fixture.TempRoot `
-            -DownloadFile { param([string]$Url, [string]$OutFile, [int]$Timeout) Set-Content -Path $OutFile -Value 'fake-zip' } `
-            -ExpandArchive {
-                param([string]$Zip, [string]$Destination)
-                $win = Join-Path (Join-Path $Destination 'hotshot-0.3.2') 'windows'
-                New-Item -ItemType Directory -Force -Path $win | Out-Null
-                Copy-Item (Join-Path $script:FixtureWindowsDir 'hotshot-capture.ps1') $win
-            } `
-            -RunScript { param([string]$Path) [pscustomobject]@{ ExitCode = 0; Output = 'hotshot 0.3.2' } }
-
-        $staged.Ok | Should -BeFalse
-        $staged.Reason | Should -Match 'no windows\\hotshot-capture\.ps1 or no HotshotCapture\.psm1'
-    }
-
-    It 'fails with a reason when unpacking leaves no extraction directory' {
-        $staged = Get-HotshotStagedRelease -Version '0.3.2' -TempRoot $script:Fixture.TempRoot `
-            -DownloadFile { param([string]$Url, [string]$OutFile, [int]$Timeout) Set-Content -Path $OutFile -Value 'fake-zip' } `
-            -ExpandArchive {
-                param([string]$Zip, [string]$Destination)
-                # an "unpack" that silently does nothing
-            } `
-            -RunScript { param([string]$Path) [pscustomobject]@{ ExitCode = 0; Output = 'hotshot 0.3.2' } }
-
-        $staged.Ok | Should -BeFalse
-        $staged.Reason | Should -Match 'could not unpack'
-    }
-}
-
 Describe 'Invoke-HotshotUpdate (default collaborators)' {
     BeforeEach {
         $script:Fixture = New-HotshotUpdateFixture
-        $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
     }
 
     AfterEach {
@@ -1791,51 +1766,11 @@ Describe 'Invoke-HotshotUpdate (default collaborators)' {
 Describe 'Invoke-HotshotUpdate (update failure steps)' {
     BeforeEach {
         $script:Fixture = New-HotshotUpdateFixture
-        $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
     }
 
     AfterEach {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:Fixture.TempRoot
     }
-
-    BeforeAll {
-        function Invoke-FixtureUpdate {
-            param([hashtable]$Overrides = @{})
-            $f = $script:Fixture
-            $update = @{
-                ScriptPath      = $f.ScriptPath
-                ModulePath      = $f.ModulePath
-                ScriptVersion   = '0.3.1'
-                TimeoutSec      = 6
-                GetMsiInstall   = { [pscustomobject]@{ Installed = $script:Fixture.MsiInstalled; Version = $script:Fixture.MsiVersion; Machine = $script:Fixture.MsiMachine } }
-                GetLatestRelease = {
-                    param([string]$Url, [int]$Timeout)
-                    [pscustomobject]@{ Version = $script:Fixture.LatestVersion; MsiUrl = $script:Fixture.MsiUrl; MsiSha256Url = $script:Fixture.MsiSha256Url }
-                }
-                DownloadFile    = {
-                    param([string]$Url, [string]$OutFile, [int]$Timeout)
-                    [void]$script:Fixture.Downloads.Add($Url)
-                    Set-Content -Path $OutFile -Value 'fake-download'
-                }
-                ExpandArchive   = $f.ExpandArchive
-                RunScript       = {
-                    param([string]$Path)
-                    [void]$script:Fixture.Probes.Add($Path)
-                    [pscustomobject]@{ ExitCode = 0; Output = $script:Fixture.ProbeOutput }
-                }
-                RunMsi          = {
-                    param([string]$MsiPath, [switch]$Uninstall)
-                    return $script:Fixture.MsiExitCode
-                }
-                WriteOut        = { param([string]$Line) [void]$script:Fixture.Out.Add($Line) }
-                WriteErr        = { param([string]$Line) [void]$script:Fixture.Err.Add($Line) }
-                TempRoot        = (Join-Path $f.TempRoot 'work')
-            }
-            foreach ($key in $Overrides.Keys) { $update[$key] = $Overrides[$key] }
-            Invoke-HotshotUpdate @update
-        }
-    }
-
 
     It 'refuses before replacing anything when the installed copy cannot be backed up' {
         $f = $script:Fixture
@@ -1883,6 +1818,29 @@ Describe 'Invoke-HotshotUpdate (update failure steps)' {
     }
 }
 
+Describe 'Invoke-HotshotUpdate (release read)' {
+    BeforeEach {
+        $script:Fixture = New-HotshotUpdateFixture
+    }
+
+    AfterEach {
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:Fixture.TempRoot
+    }
+
+    It 'fails when the latest release cannot be read' {
+        $f = $script:Fixture
+        $code = Invoke-HotshotUpdate -ScriptPath $f.ScriptPath -ModulePath $f.ModulePath -ScriptVersion '0.3.1' `
+            -GetLatestRelease { param([string]$Url, [int]$Timeout) throw [System.Net.WebException]::new('offline') } `
+            -WriteOut { param([string]$Line) [void]$script:Fixture.Out.Add($Line) } `
+            -WriteErr { param([string]$Line) [void]$script:Fixture.Err.Add($Line) } `
+            -TempRoot (Join-Path $f.TempRoot 'work')
+
+        $code | Should -Be 1
+        "$($f.Err)" | Should -Match 'could not read the latest release from https://api\.github\.com'
+        "$($f.Err)" | Should -Match 'WebException'
+    }
+}
+
 Describe 'Invoke-HotshotVersionProbe' {
     BeforeAll {
         $script:WinPS = Get-Command powershell.exe -CommandType Application -ErrorAction SilentlyContinue
@@ -1913,50 +1871,3 @@ Describe 'Invoke-HotshotVersionProbe' {
     }
 }
 
-Describe 'Invoke-HotshotUpdate (release read)' {
-    BeforeEach {
-        $script:Fixture = New-HotshotUpdateFixture
-        $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
-    }
-
-    AfterEach {
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:Fixture.TempRoot
-    }
-
-    It 'fails when the latest release cannot be read' {
-        $f = $script:Fixture
-        $code = Invoke-HotshotUpdate -ScriptPath $f.ScriptPath -ModulePath $f.ModulePath -ScriptVersion '0.3.1' `
-            -GetLatestRelease { param([string]$Url, [int]$Timeout) throw [System.Net.WebException]::new('offline') } `
-            -WriteOut { param([string]$Line) [void]$script:Fixture.Out.Add($Line) } `
-            -WriteErr { param([string]$Line) [void]$script:Fixture.Err.Add($Line) } `
-            -TempRoot (Join-Path $f.TempRoot 'work')
-
-        $code | Should -Be 1
-        "$($f.Err)" | Should -Match 'could not read the latest release from https://api\.github\.com'
-        "$($f.Err)" | Should -Match 'WebException'
-    }
-}
-
-Describe 'Get-HotshotStagedRelease (unpack failure)' {
-    BeforeEach {
-        $script:Fixture = New-HotshotUpdateFixture
-        $script:FixtureWindowsDir = Split-Path -Parent $PSScriptRoot
-    }
-
-    AfterEach {
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:Fixture.TempRoot
-    }
-
-    It 'fails with a reason when unpacking throws' {
-        $staged = Get-HotshotStagedRelease -Version '0.3.2' -TempRoot $script:Fixture.TempRoot `
-            -DownloadFile { param([string]$Url, [string]$OutFile, [int]$Timeout) Set-Content -Path $OutFile -Value 'fake-zip' } `
-            -ExpandArchive {
-                param([string]$Zip, [string]$Destination)
-                throw [System.IO.IOException]::new('bad zip')
-            } `
-            -RunScript { param([string]$Path) [pscustomobject]@{ ExitCode = 0; Output = 'hotshot 0.3.2' } }
-
-        $staged.Ok | Should -BeFalse
-        $staged.Reason | Should -Match 'could not unpack the v0\.3\.2 release archive \(IOException\)'
-    }
-}

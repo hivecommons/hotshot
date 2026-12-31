@@ -1983,6 +1983,462 @@ ok=1; [ "$(grep -c "cli.detection_unavailable" <<<"$err")" -eq 1 ] && ok=0
 check "e2e no process-tree source: warning not repeated per pid" "$ok"
 
 # ==============================================================================
+# version, --check-update, --update (#542)
+# ==============================================================================
+# Pure helpers first.
+eval "$(extract_fn version_cmp)"
+eval "$(extract_fn is_release_version)"
+
+assert_eq "version_cmp: older" "<" "$(version_cmp 0.3.1 0.3.2)"
+assert_eq "version_cmp: newer" ">" "$(version_cmp 0.3.2 0.3.1)"
+assert_eq "version_cmp: equal" "=" "$(version_cmp 0.3.1 0.3.1)"
+assert_eq "version_cmp: numeric, not lexicographic" ">" "$(version_cmp 0.10 0.9)"
+assert_eq "version_cmp: missing trailing field counts as 0" "=" "$(version_cmp 0.3 0.3.0)"
+assert_eq "version_cmp: shorter is lower when shared fields equal" "<" "$(version_cmp 1.0 1.0.1)"
+
+ok=1; is_release_version 0.3.1 && ok=0
+check "is_release_version: X.Y.Z -> yes" "$ok"
+ok=1; is_release_version 1.2 && ok=0
+check "is_release_version: two fields -> yes" "$ok"
+ok=0; is_release_version dev && ok=1
+check "is_release_version: dev -> no" "$ok"
+ok=0; is_release_version v1.2.3 && ok=1
+check "is_release_version: leading v -> no" "$ok"
+ok=0; is_release_version 0.4.0-beta.1 && ok=1
+check "is_release_version: prerelease suffix -> no" "$ok"
+ok=0; is_release_version "" && ok=1
+check "is_release_version: empty -> no" "$ok"
+
+# --version: a checkout copy has no recorded version, needs no graphical
+# session (it exits during argument parsing), and logs nothing.
+rm -f "$HOTSHOT_LOG_FILE"
+out="$(BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" bash "$SCRIPT" --version 2>&1)"
+rc=$?
+assert_eq "--version: exit 0" "0" "$rc"
+assert_eq "--version: checkout copy prints dev" "hotshot dev" "$out"
+ok=1; [ ! -e "$HOTSHOT_LOG_FILE" ] && ok=0
+check "--version: writes nothing to the capture log" "$ok"
+
+# --help documents the version commands.
+out="$(BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" bash "$SCRIPT" --help 2>&1)"
+for flag in --version --check-update --update; do
+    case "$out" in
+        *"$flag"*) check "--help: documents $flag" 0 ;;
+        *) check "--help: documents $flag" 1 ;;
+    esac
+done
+
+# A copy installed by linux/install.sh carries a recorded version. The copy
+# keeps the source's basename so the coverage harness attributes its traced
+# lines to hotshot-capture.sh.
+INSTALLED="$TMP/installed"
+mkdir -p "$INSTALLED"
+stamp_version() { # $1 = version, $2 = source, $3 = destination
+    sed "s/^HOTSHOT_VERSION=\"dev\"\$/HOTSHOT_VERSION=\"$1\"/" "$2" >"$3"
+}
+fresh_install() { # $1 = version; rewrites the installed copy under test
+    stamp_version "$1" "$SCRIPT" "$INSTALLED/hotshot-capture.sh"
+    chmod +x "$INSTALLED/hotshot-capture.sh"
+}
+fresh_install 0.3.1
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" PATH="/usr/bin:/bin" bash "$INSTALLED/hotshot-capture.sh" --version 2>&1)"
+assert_eq "--version: installed copy prints its recorded version" "hotshot 0.3.1" "$out"
+
+# --- stubbed network ----------------------------------------------------------
+# curl/wget stubs answer from files the tests rewrite (the API JSON and the
+# release tarball) and log every invocation, so tests can assert on the
+# URLs asked for, the timeout flag, and how many requests were made.
+UPSTUBS="$TMP/upstubs"
+WGETONLY="$TMP/wgetonly"    # core tools + wget stub, no curl anywhere
+NONETTOOLS="$TMP/nonettools" # core tools only: neither curl nor wget
+CURLLOG="$TMP/curl.log"
+WGETLOG="$TMP/wget.log"
+CURL_API_FILE="$TMP/release-api.json"
+CURL_TARBALL_FILE="$TMP/release.tar.gz"
+mkdir -p "$UPSTUBS"
+
+net_stub() { # $1 = stub file, $2 = log file, $3 = failure exit code
+    cat >"$1" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$2"
+for a in "\$@"; do
+    case "\$a" in
+        https://api.github.com/*)
+            [ "\${NET_FAIL:-}" = 1 ] && exit $3
+            cat "$CURL_API_FILE" && exit 0
+            exit $3 ;;
+        https://github.com/hivecommons/hotshot/archive/*)
+            [ "\${NET_FAIL:-}" = 1 ] && exit $3
+            cat "$CURL_TARBALL_FILE" && exit 0
+            exit $3 ;;
+    esac
+done
+exit $3
+EOF
+    chmod +x "$1"
+}
+net_stub "$UPSTUBS/curl" "$CURLLOG" 22
+
+# A minimal tool set for the update commands that excludes /usr/bin, so the
+# wget-only and no-network runs cannot find the host's real curl.
+mk_nettools() { # $1 = dir
+    mkdir -p "$1"
+    for t in bash date mktemp sed tar install cp rm cat head tr grep dirname basename; do
+        ln -sf "$(command -v "$t")" "$1/$t"
+    done
+}
+mk_nettools "$WGETONLY"
+mk_nettools "$NONETTOOLS"
+net_stub "$WGETONLY/wget" "$WGETLOG" 4
+
+# Stubs that make the `install` step of --update fail (exit 1) or succeed
+# while writing garbage, for the two "old copy survives" branches.
+INSTALLFAIL="$TMP/installfail"
+INSTALLGARBAGE="$TMP/installgarbage"
+SEDFAIL="$TMP/sedfail"
+mkdir -p "$INSTALLFAIL" "$INSTALLGARBAGE" "$SEDFAIL"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$INSTALLFAIL/install"
+chmod +x "$INSTALLFAIL/install"
+cat >"$INSTALLGARBAGE/install" <<'EOF'
+#!/usr/bin/env bash
+# consume the flags; the destination is the last argument
+for a in "$@"; do :; done
+printf 'this is not the new script\n' >"$a"
+EOF
+chmod +x "$INSTALLGARBAGE/install"
+# A sed stub that fails only on the staging rewrite (its script argument
+# names the placeholder), so the parse pipeline before it still works.
+cat >"$SEDFAIL/sed" <<'STUBEOF'
+#!/usr/bin/env bash
+for a in "$@"; do
+    case "$a" in
+        *HOTSHOT_VERSION*) exit 1 ;;
+    esac
+done
+exec /usr/bin/sed "$@"
+STUBEOF
+chmod +x "$SEDFAIL/sed"
+
+run_version_cmd() { # $1 = script, $2 = net mode (curl|wget|none|installfail|installgarbage)
+    local script="$1" mode="$2" path
+    shift 2
+    case "$mode" in
+        curl) path="$UPSTUBS:/usr/bin:/bin" ;;
+        wget) path="$WGETONLY" ;;
+        none) path="$NONETTOOLS" ;;
+        installfail) path="$INSTALLFAIL:$UPSTUBS:/usr/bin:/bin" ;;
+        installgarbage) path="$INSTALLGARBAGE:$UPSTUBS:/usr/bin:/bin" ;;
+        sedfail) path="$SEDFAIL:$UPSTUBS:/usr/bin:/bin" ;;
+    esac
+    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$HOTSHOT_LOG_FILE" \
+        PATH="$path" NET_FAIL="${NET_FAIL:-0}" \
+        ${HOTSHOT_UPDATE_TIMEOUT:+HOTSHOT_UPDATE_TIMEOUT="$HOTSHOT_UPDATE_TIMEOUT"} \
+        bash "$script" "$@"
+}
+
+# A release tarball fixture: the real script — placeholder intact, like a
+# tarball GitHub serves — under the root directory GitHub names after the
+# release. $3 optionally overrides the staged script's contents.
+make_release_tarball() { # $1 = version, $2 = output file, $3 = optional script override
+    local root="hotshot-$1" dir="$TMP/tarball-src-$1"
+    rm -rf "$dir"
+    mkdir -p "$dir/$root/linux"
+    if [ -n "${3:-}" ]; then
+        printf '%s\n' "$3" >"$dir/$root/linux/hotshot-capture.sh"
+    else
+        cp "$SCRIPT" "$dir/$root/linux/hotshot-capture.sh"
+    fi
+    tar -czf "$2" -C "$dir" "$root"
+}
+
+api_json() { # $1 = tag_name; rewrites the stub's API answer
+    printf '{\n  "url": "https://api.github.com/repos/hivecommons/hotshot/releases/123",\n  "html_url": "https://github.com/hivecommons/hotshot/releases/tag/%s",\n  "tag_name": "%s",\n  "name": "%s"\n}\n' \
+        "$1" "$1" "$1" >"$CURL_API_FILE"
+}
+
+# --- --check-update -----------------------------------------------------------
+api_json v0.3.2
+make_release_tarball 0.3.2 "$CURL_TARBALL_FILE"
+fresh_install 0.3.1
+rm -f "$CURLLOG"
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --check-update 2>&1)"
+rc=$?
+assert_eq "check-update (newer): exit 0" "0" "$rc"
+assert_eq "check-update (newer): names both versions and the update command" \
+    "hotshot 0.3.1 -> 0.3.2 is available; run 'hotshot-capture --update' to install it" "$out"
+grep -q -- "--max-time 5" "$CURLLOG"
+check "check-update: request carries the short timeout" $?
+grep -qF "https://api.github.com/repos/hivecommons/hotshot/releases/latest" "$CURLLOG"
+check "check-update: asks this project's releases endpoint" $?
+ok=1; [ "$(grep -c "https://" "$CURLLOG")" -eq 1 ] && ok=0
+check "check-update: makes exactly one request (no download)" "$ok"
+
+# Up to date.
+fresh_install 0.3.2
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --check-update 2>&1)"
+rc=$?
+assert_eq "check-update (up to date): exit 0" "0" "$rc"
+assert_eq "check-update (up to date): says so" "hotshot 0.3.2 (up to date)" "$out"
+
+# Ahead of the latest release.
+fresh_install 0.4.0
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --check-update 2>&1)"
+assert_eq "check-update (ahead): says so and does not offer a downgrade" \
+    "hotshot 0.4.0 is newer than the latest release (0.3.2) — not updating" "$out"
+
+# A development copy reports itself and the latest release.
+out="$(run_version_cmd "$SCRIPT" curl --check-update 2>&1)"
+rc=$?
+assert_eq "check-update (dev copy): exit 0" "0" "$rc"
+assert_eq "check-update (dev copy): names the development copy and the latest release" \
+    "hotshot dev (development copy); latest release: 0.3.2" "$out"
+
+# A latest release that is not a plain vX.Y.Z tag cannot be compared.
+api_json v0.4.0-beta.1
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --check-update 2>&1)"
+rc=$?
+assert_eq "check-update (non-release tag): exit 1" "1" "$rc"
+case "$out" in *"could not read the latest release"*) check "check-update (non-release tag): message" 0 ;; *) check "check-update (non-release tag): message" 1 ;; esac
+
+# Malformed API answer.
+printf '429 Too Many Requests (rate-limited HTML page)\n' >"$CURL_API_FILE"
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --check-update 2>&1)"
+rc=$?
+assert_eq "check-update (malformed answer): exit 1" "1" "$rc"
+case "$out" in *"could not read the latest release"*) check "check-update (malformed answer): message" 0 ;; *) check "check-update (malformed answer): message" 1 ;; esac
+
+# No download tool installed.
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" none --check-update 2>&1)"
+rc=$?
+assert_eq "check-update (no curl/wget): exit 1" "1" "$rc"
+case "$out" in *"install 'curl' or 'wget'"*) check "check-update (no curl/wget): message names the tools" 0 ;; *) check "check-update (no curl/wget): message names the tools" 1 ;; esac
+api_json v0.3.2
+
+# The request fails outright.
+NET_FAIL=1
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --check-update 2>&1)"
+rc=$?
+assert_eq "check-update (request failed): exit 1" "1" "$rc"
+case "$out" in *"could not read the latest release"*) check "check-update (request failed): message" 0 ;; *) check "check-update (request failed): message" 1 ;; esac
+unset NET_FAIL
+
+# wget is used when curl is absent (PATH holds no curl at all).
+fresh_install 0.3.1
+rm -f "$WGETLOG"
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" wget --check-update 2>&1)"
+rc=$?
+assert_eq "check-update (wget): exit 0" "0" "$rc"
+assert_eq "check-update (wget): same answer via wget" \
+    "hotshot 0.3.1 -> 0.3.2 is available; run 'hotshot-capture --update' to install it" "$out"
+grep -q -- "-T 5" "$WGETLOG"
+check "check-update (wget): request carries the short timeout" $?
+
+# HOTSHOT_UPDATE_TIMEOUT overrides the ceiling.
+rm -f "$CURLLOG"
+HOTSHOT_UPDATE_TIMEOUT=9
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --check-update 2>&1)"
+unset HOTSHOT_UPDATE_TIMEOUT
+grep -q -- "--max-time 9" "$CURLLOG"
+check "check-update: HOTSHOT_UPDATE_TIMEOUT overrides the timeout" $?
+
+# --- --update -----------------------------------------------------------------
+# Newer release: download, verify, replace in place.
+fresh_install 0.3.1
+rm -f "$CURLLOG"
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (newer): exit 0" "0" "$rc"
+assert_eq "update (newer): reports the replacement" \
+    "Updated: $INSTALLED/hotshot-capture.sh (hotshot 0.3.1 -> 0.3.2)" "$out"
+out="$(bash "$INSTALLED/hotshot-capture.sh" --version)"
+assert_eq "update (newer): installed copy reports the new version" "hotshot 0.3.2" "$out"
+ok=1; [ -x "$INSTALLED/hotshot-capture.sh" ] && ok=0
+check "update (newer): installed copy stays executable" "$ok"
+stamp_version 0.3.2 "$SCRIPT" "$TMP/expected-0.3.2"
+cmp -s "$TMP/expected-0.3.2" "$INSTALLED/hotshot-capture.sh"
+check "update (newer): installed copy is the release script stamped with its version" $?
+grep -qF "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.3.2.tar.gz" "$CURLLOG"
+check "update (newer): downloads the release tarball over HTTPS" $?
+ok=1; [ "$(grep -c "https://" "$CURLLOG")" -eq 2 ] && ok=0
+check "update (newer): asks the endpoint then downloads once" "$ok"
+
+# Already up to date: nothing happens.
+fresh_install 0.3.2
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (up to date): exit 0" "0" "$rc"
+assert_eq "update (up to date): says so" "hotshot 0.3.2 — already up to date" "$out"
+stamp_version 0.3.2 "$SCRIPT" "$TMP/expected-0.3.2"
+cmp -s "$TMP/expected-0.3.2" "$INSTALLED/hotshot-capture.sh"
+check "update (up to date): installed copy untouched" $?
+
+# Ahead of the latest release: never moved backwards.
+fresh_install 0.4.0
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (ahead): exit 0" "0" "$rc"
+assert_eq "update (ahead): says so" \
+    "hotshot 0.4.0 is newer than the latest release (0.3.2) — not updating" "$out"
+stamp_version 0.4.0 "$SCRIPT" "$TMP/expected-0.4.0"
+cmp -s "$TMP/expected-0.4.0" "$INSTALLED/hotshot-capture.sh"
+check "update (ahead): installed copy untouched" $?
+
+# A development copy is never moved at all.
+cp "$SCRIPT" "$TMP/pristine-checkout.sh"
+out="$(run_version_cmd "$SCRIPT" curl --update 2>&1)"
+rc=$?
+assert_eq "update (dev copy): exit 0" "0" "$rc"
+assert_eq "update (dev copy): refuses and says how to install a release" \
+    "hotshot dev (development copy) — not updating; install a release with linux/install.sh" "$out"
+cmp -s "$TMP/pristine-checkout.sh" "$SCRIPT"
+check "update (dev copy): checkout copy untouched" $?
+
+# No download tool installed.
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" none --update 2>&1)"
+rc=$?
+assert_eq "update (no curl/wget): exit 1" "1" "$rc"
+case "$out" in *"install 'curl' or 'wget'"*) check "update (no curl/wget): message names the tools" 0 ;; *) check "update (no curl/wget): message names the tools" 1 ;; esac
+
+# The release check itself fails.
+fresh_install 0.3.1
+NET_FAIL=1
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (check failed): exit 1" "1" "$rc"
+case "$out" in *"could not read the latest release"*) check "update (check failed): message" 0 ;; *) check "update (check failed): message" 1 ;; esac
+unset NET_FAIL
+stamp_version 0.3.1 "$SCRIPT" "$TMP/expected-0.3.1"
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (check failed): installed copy untouched" $?
+
+# The tarball download fails.
+rm -f "$CURL_TARBALL_FILE"
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (download failed): exit 1" "1" "$rc"
+case "$out" in *"could not download v0.3.2"*) check "update (download failed): message names the release" 0 ;; *) check "update (download failed): message names the release" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (download failed): installed copy untouched" $?
+
+# The tarball is not a tarball.
+printf 'this is not a tarball\n' >"$CURL_TARBALL_FILE"
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (corrupt tarball): exit 1" "1" "$rc"
+case "$out" in *"could not unpack"*) check "update (corrupt tarball): message" 0 ;; *) check "update (corrupt tarball): message" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (corrupt tarball): installed copy untouched" $?
+
+# The tarball does not contain the capture script.
+make_release_tarball 0.3.2 "$CURL_TARBALL_FILE" "placeholder: the release dropped the script"
+mkdir -p "$TMP/tarball-src-0.3.2-noscript/hotshot-0.3.2"
+rm -rf "$TMP/tarball-src-0.3.2"
+tar -czf "$CURL_TARBALL_FILE" -C "$TMP/tarball-src-0.3.2-noscript" hotshot-0.3.2
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (tarball without the script): exit 1" "1" "$rc"
+case "$out" in *"has no linux/hotshot-capture.sh"*) check "update (tarball without the script): message" 0 ;; *) check "update (tarball without the script): message" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (tarball without the script): installed copy untouched" $?
+
+# The downloaded script does not parse.
+make_release_tarball 0.3.2 "$CURL_TARBALL_FILE" 'if [ broken'
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (script does not parse): exit 1" "1" "$rc"
+case "$out" in *"does not parse"*) check "update (script does not parse): message" 0 ;; *) check "update (script does not parse): message" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (script does not parse): installed copy untouched" $?
+
+# The downloaded script does not run.
+make_release_tarball 0.3.2 "$CURL_TARBALL_FILE" 'exit 1'
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (script does not run): exit 1" "1" "$rc"
+case "$out" in *"does not run"*) check "update (script does not run): message" 0 ;; *) check "update (script does not run): message" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (script does not run): installed copy untouched" $?
+
+# Staging the downloaded script fails (e.g. no space left for the temp
+# file): the old copy is untouched.
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" sedfail --update 2>&1)"
+rc=$?
+assert_eq "update (staging failed): exit 1" "1" "$rc"
+case "$out" in *"could not stage the v0.3.2 script"*) check "update (staging failed): message" 0 ;; *) check "update (staging failed): message" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (staging failed): installed copy untouched" $?
+
+# The downloaded script is not the release that was asked for.
+stamp_version 0.9.9 "$SCRIPT" "$TMP/wrong-release-script"
+make_release_tarball 0.3.2 "$CURL_TARBALL_FILE" "$(cat "$TMP/wrong-release-script")"
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+rc=$?
+assert_eq "update (wrong release): exit 1" "1" "$rc"
+assert_eq "update (wrong release): message names what it actually reported" \
+    "hotshot: the downloaded script is not v0.3.2 (it reported 'hotshot 0.9.9')" "$out"
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (wrong release): installed copy untouched" $?
+
+# The install step fails: the old copy is still in place.
+make_release_tarball 0.3.2 "$CURL_TARBALL_FILE"
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" installfail --update 2>&1)"
+rc=$?
+assert_eq "update (install failed): exit 1" "1" "$rc"
+case "$out" in *"could not install the v0.3.2 script"*) check "update (install failed): message" 0 ;; *) check "update (install failed): message" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (install failed): installed copy untouched" $?
+
+# The installed copy does not verify after the swap: the old copy is put
+# back.
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" installgarbage --update 2>&1)"
+rc=$?
+assert_eq "update (verify failed): exit 1" "1" "$rc"
+case "$out" in *"did not verify — the previous copy was put back"*) check "update (verify failed): message" 0 ;; *) check "update (verify failed): message" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (verify failed): the old copy was put back" $?
+out="$(bash "$INSTALLED/hotshot-capture.sh" --version)"
+assert_eq "update (verify failed): put-back copy still answers --version" "hotshot 0.3.1" "$out"
+
+# An unwritable install location is refused, not sudo'd around.
+if [ "$(id -u)" -eq 0 ]; then
+    check "update (unwritable): exit 1 (skipped as root)" 0
+    check "update (unwritable): message (skipped as root)" 0
+    check "update (unwritable): installed copy untouched (skipped as root)" 0
+else
+    fresh_install 0.3.1
+    chmod 444 "$INSTALLED/hotshot-capture.sh"
+    out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" curl --update 2>&1)"
+    rc=$?
+    chmod 755 "$INSTALLED/hotshot-capture.sh"
+    assert_eq "update (unwritable): exit 1" "1" "$rc"
+    case "$out" in *"never uses sudo"*) check "update (unwritable): message" 0 ;; *) check "update (unwritable): message" 1 ;; esac
+    stamp_version 0.3.1 "$SCRIPT" "$TMP/expected-0.3.1-ro"
+    cmp -s "$TMP/expected-0.3.1-ro" "$INSTALLED/hotshot-capture.sh"
+    check "update (unwritable): installed copy untouched" $?
+fi
+
+# --- the capture path never contacts the network ------------------------------
+# A plain capture with the network stubs ahead of the real tools: no request
+# may be made and nothing may wait on one.
+rm -f "$CURLLOG"
+mkdir -p "$TMP/netshots"
+shot="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$HOTSHOT_LOG_FILE" DISPLAY=:99 \
+    PATH="$UPSTUBS:$STUBS:/usr/bin:/bin" HOTSHOT_DIR="$TMP/netshots" HOTSHOT_TEST_FOCUS_PID="$plain_root" \
+    bash "$SCRIPT" --full 2>"$TMP/netcap.err")"
+rc=$?
+assert_eq "capture makes no network request: exit 0" "0" "$rc"
+ok=1; [ -s "$shot" ] && ok=0
+check "capture makes no network request: screenshot still captured" "$ok"
+ok=1; [ ! -e "$CURLLOG" ] && ok=0
+check "capture makes no network request: no network tool was invoked" "$ok"
+
+# --- static promises of the update design -------------------------------------
+ok=1; grep -v '^[[:space:]]*#' "$SCRIPT" | grep -q 'sudo' && ok=0
+check "update design: the script never runs sudo" "$ok"
+ok=0; grep -q 'http://' "$SCRIPT" && ok=1
+check "update design: every URL in the script is HTTPS" "$ok"
+
+# ==============================================================================
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

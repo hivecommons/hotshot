@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # hotshot Linux installer — installs hotshot-capture to ~/.local/bin, checks
-# dependencies, and (optionally) registers a GNOME custom hotkey.
+# dependencies, and (optionally) registers a GNOME custom hotkey. The version
+# of the checkout's release is recorded into the installed copy, so
+# `hotshot-capture --version` reports it and `--update` can compare against
+# published releases (#542).
 #
 # Usage: ./install.sh [--gnome-hotkey] [--prefix DIR] [--uninstall]
 set -eu
@@ -43,6 +46,20 @@ PREFIX="${PREFIX%/}"
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# --- version stamping (#542) ---------------------------------------------------
+# The installed copy answers --version with the release this checkout is at —
+# the same git-describe release scripts/build.sh stamps into the macOS
+# binary's BuildVersion.swift. A checkout not exactly at a release tag (or
+# without git) installs as "dev", which hotshot-capture --update refuses to
+# touch.
+describe_version() { # echoes X.Y.Z, or "dev"
+    local tag=""
+    tag="$(git -C "$SCRIPT_DIR" describe --tags --exact-match 2>/dev/null)" || tag=""
+    tag="${tag#v}"
+    [[ "$tag" =~ ^[0-9]+(\.[0-9]+)*$ ]] || tag="dev"
+    printf '%s' "$tag"
+}
+
 # --- uninstall (parity with windows/install.ps1 -Uninstall) -------------------
 if [ "$UNINSTALL" = 1 ]; then
     if [ -e "$PREFIX/hotshot-capture" ]; then
@@ -77,8 +94,22 @@ if [ "$UNINSTALL" = 1 ]; then
 fi
 
 mkdir -p "$PREFIX"
-install -m 755 "$SCRIPT_DIR/hotshot-capture.sh" "$PREFIX/hotshot-capture"
-echo "Installed: $PREFIX/hotshot-capture"
+SOURCE_SCRIPT="$SCRIPT_DIR/hotshot-capture.sh"
+# Stamp the release into the installed copy's placeholder line (the same
+# rewrite hotshot-capture --update performs), so the installed copy can
+# answer --version and compare against published releases (#542). A source
+# without the placeholder would silently install with a stale stamp, so
+# refuse instead.
+grep -q '^HOTSHOT_VERSION="dev"$' "$SOURCE_SCRIPT" || {
+    echo "install.sh: $SOURCE_SCRIPT has no HOTSHOT_VERSION=\"dev\" placeholder to stamp" >&2
+    exit 1
+}
+VERSION="$(describe_version)"
+STAGED="$(mktemp)"
+trap 'rm -f "$STAGED"' EXIT
+sed "s/^HOTSHOT_VERSION=\"dev\"\$/HOTSHOT_VERSION=\"$VERSION\"/" "$SOURCE_SCRIPT" >"$STAGED"
+install -m 755 "$STAGED" "$PREFIX/hotshot-capture"
+echo "Installed: $PREFIX/hotshot-capture (version $VERSION)"
 
 case ":$PATH:" in
     *":$PREFIX:"*) : ;;

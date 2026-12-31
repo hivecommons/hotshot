@@ -60,7 +60,9 @@ REAL_RM="$(command -v rm)"
 
 # swift stub: `swift build -c release` produces .build/release/hotshot in cwd
 # and records the version literal scripts/build.sh stamped in (so the suite
-# can assert the binary and the Info.plist carry the same version).
+# can assert the binary and the Info.plist carry the same version). A
+# --arch (universal) build instead produces the binary in a separate build
+# tree and --show-bin-path names that tree, as SwiftPM does.
 cat >"$STUBS/swift" <<EOF
 #!/usr/bin/env bash
 echo "swift \$*" >>"$LOG"
@@ -69,9 +71,22 @@ if [ "\${SWIFT_FAIL:-0}" = 1 ]; then
     exit 1
 fi
 echo "stamped \$(grep '^public let HOTSHOT_BUILD_VERSION = ' Sources/HotshotCore/BuildVersion.swift | cut -d'"' -f2)" >>"$LOG"
-mkdir -p .build/release
-printf 'BINARY' >.build/release/hotshot
-chmod +x .build/release/hotshot
+case " \$* " in
+    *" --show-bin-path "*)
+        echo "\$(pwd)/.build/universal/Release"
+        exit 0
+        ;;
+    *" --arch "*)
+        mkdir -p .build/universal/Release
+        printf 'UNIVERSAL' >.build/universal/Release/hotshot
+        chmod +x .build/universal/Release/hotshot
+        ;;
+    *)
+        mkdir -p .build/release
+        printf 'BINARY' >.build/release/hotshot
+        chmod +x .build/release/hotshot
+        ;;
+esac
 EOF
 
 # cp/rm wrappers: divert anything touching /Applications into the log,
@@ -281,6 +296,38 @@ if [ -n "$kill_line" ] && [ -n "$cp_line" ] && [ "$kill_line" -lt "$cp_line" ]; 
 else
     check "--install (running): kill happens before install copy" 1
 fi
+
+# ==============================================================================
+# --universal: forwarded to scripts/build.sh (the cross-arch swift build),
+# usable alone or with --install
+# ==============================================================================
+PROJ5="$TMP/proj-universal"
+make_project "$PROJ5"
+: >"$LOG"
+out="$(run_bundle "$PROJ5" --universal 2>&1)"
+rc=$?
+assert_eq "--universal: exit 0" "0" "$rc"
+grep -q "swift build -c release --arch arm64 --arch x86_64" "$LOG"
+check "--universal: cross-arch build forwarded to build.sh" $?
+assert_eq "--universal: universal binary bundled" "UNIVERSAL" "$(cat "$PROJ5/Hotshot.app/Contents/MacOS/hotshot")"
+assert_contains "--universal: prints install hint when not installing" "--install" "$out"
+if grep -q "^open " "$LOG"; then check "--universal: does not launch app without --install" 1; else check "--universal: does not launch app without --install" 0; fi
+
+: >"$LOG"
+out="$(run_bundle "$PROJ5" --universal --install 2>&1)"
+rc=$?
+assert_eq "--universal --install: exit 0" "0" "$rc"
+grep -q "^cp -R $PROJ5/Hotshot.app /Applications/" "$LOG"
+check "--universal --install: copies fresh bundle to /Applications" $?
+assert_eq "--universal --install: universal binary bundled" "UNIVERSAL" "$(cat "$PROJ5/Hotshot.app/Contents/MacOS/hotshot")"
+
+# An unknown option is refused before the build runs.
+: >"$LOG"
+out="$(run_bundle "$PROJ5" --nonsense 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "unknown option: non-zero exit" 0; else check "unknown option: non-zero exit" 1; fi
+if grep -q "^swift " "$LOG"; then check "unknown option: build not invoked" 1; else check "unknown option: build not invoked" 0; fi
+assert_contains "unknown option: names the known options" "known: --install, --universal" "$out"
 
 # ==============================================================================
 echo

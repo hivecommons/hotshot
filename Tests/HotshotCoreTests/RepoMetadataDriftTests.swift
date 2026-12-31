@@ -294,7 +294,9 @@ final class RepoMetadataDriftTests: XCTestCase {
     private static let rollbackRunbook = "runbooks/release-rollback.md"
     private static let releaseWorkflow = ".github/workflows/release.yml"
     private static let windowsReleaseWorkflow = ".github/workflows/release-windows.yml"
+    private static let macosReleaseWorkflow = ".github/workflows/release-macos.yml"
     private static let releaseScript = "scripts/release.sh"
+    private static let macosReleaseScript = "scripts/release-macos.sh"
 
     /// Wording that says a release has nothing to download.
     private static let noPublishedArtifactPattern =
@@ -306,6 +308,38 @@ final class RepoMetadataDriftTests: XCTestCase {
     private func uploadedMSIName(in workflow: String) throws -> String? {
         try captures("gh release upload \\S+ \"([^\"]+\\.msi)\"", in: workflow).first?
             .replacingOccurrences(of: "$env:VERSION", with: "X.Y.Z")
+    }
+
+    /// The `.zip` asset name `scripts/release-macos.sh` uploads with
+    /// `gh release upload`, with the script's `$VERSION` written as the
+    /// runbook's `X.Y.Z` placeholder; nil when the script uploads no zip.
+    /// The macOS upload lives in the script, not the workflow, because it
+    /// runs on a macOS runner (the same reason the MSI upload lives inline
+    /// in its workflow).
+    private func uploadedMacOSZipName(in script: String) throws -> String? {
+        try captures("gh release upload \\S+ \"([^\"]+\\.zip)\"", in: script).first?
+            .replacingOccurrences(of: "$VERSION", with: "X.Y.Z")
+    }
+
+    /// What `runbook` gets wrong about the published macOS app download,
+    /// given the text of the macOS release script. Empty when it is right.
+    private func rollbackMacOSArtifactClaimErrors(runbook: String, macosScript: String) throws -> [String] {
+        guard let zip = try uploadedMacOSZipName(in: macosScript) else {
+            return runbook.contains("macos.zip")
+                ? ["the runbook names a macOS app zip, but \(Self.macosReleaseScript) uploads none"] : []
+        }
+        var errors: [String] = []
+        if !runbook.contains(zip) {
+            errors.append(
+                "the runbook does not name the release asset \(zip) that \(Self.macosReleaseScript) uploads")
+        }
+        // The zip is only safe to download because its checksum is published
+        // beside it; the runbook must tell the operator to verify with it.
+        if !runbook.contains("\(zip).sha256") {
+            errors.append(
+                "the runbook does not name the checksum asset \(zip).sha256 the download is verified with")
+        }
+        return errors
     }
 
     /// What `runbook` gets wrong about the published release artifacts,
@@ -337,6 +371,19 @@ final class RepoMetadataDriftTests: XCTestCase {
         let errors = try rollbackArtifactClaimErrors(
             runbook: try repoText(Self.rollbackRunbook), windowsWorkflow: windowsWorkflow)
         XCTAssertEqual(errors, [], "\(Self.rollbackRunbook) is out of step with the release artifacts")
+
+        // The macOS app download is a release artifact the same way (issue
+        // #544): the runbook must name the zip and its checksum, and the
+        // release automation must build them, or a cut release can quietly
+        // carry no app to download.
+        let macosScript = try repoText(Self.macosReleaseScript)
+        XCTAssertNotNil(try uploadedMacOSZipName(in: macosScript), "release-macos.sh no longer uploads an app zip")
+        XCTAssertTrue(
+            try repoText(Self.releaseWorkflow).contains("uses: ./\(Self.macosReleaseWorkflow)"),
+            "release.yml no longer calls release-macos.yml, so a cut release may carry no macOS app zip")
+        let macosErrors = try rollbackMacOSArtifactClaimErrors(
+            runbook: try repoText(Self.rollbackRunbook), macosScript: macosScript)
+        XCTAssertEqual(macosErrors, [], "\(Self.rollbackRunbook) is out of step with the macOS app download")
     }
 
     /// The artifact check must catch the text that shipped before this test:
@@ -368,8 +415,9 @@ final class RepoMetadataDriftTests: XCTestCase {
                 in: runbook
             ).map { $0.replacingOccurrences(of: "\\", with: "/") })
         for expected in [
-            "scripts/build.sh", "scripts/bundle.sh", "scripts/release.sh", "linux/install.sh",
-            "windows/install.ps1", Self.releaseWorkflow, Self.windowsReleaseWorkflow,
+            "scripts/build.sh", "scripts/bundle.sh", "scripts/release.sh", Self.macosReleaseScript,
+            "linux/install.sh", "windows/install.ps1", Self.releaseWorkflow,
+            Self.windowsReleaseWorkflow, Self.macosReleaseWorkflow,
         ] {
             XCTAssertTrue(paths.contains(expected), "expected the runbook to name \(expected); found \(paths.sorted())")
         }

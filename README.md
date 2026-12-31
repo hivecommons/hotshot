@@ -70,7 +70,7 @@ No dragging files around. No copy-pasting paths. No "here let me find where that
 
 ## Install
 
-Requires macOS 13+ and Swift (comes with Xcode or Xcode Command Line Tools).
+Requires macOS 13+. The download needs nothing else; building from source (or the Homebrew formula, which builds from source) also needs Swift (comes with Xcode or Xcode Command Line Tools).
 
 ### Homebrew (recommended)
 
@@ -78,7 +78,20 @@ Requires macOS 13+ and Swift (comes with Xcode or Xcode Command Line Tools).
 brew install hivecommons/hive/hotshot
 ```
 
-The formula lives in the [`hivecommons/homebrew-hive`](https://github.com/hivecommons/homebrew-hive) tap and builds the tagged release from source on your machine. It installs the `hotshot` command only; for a double-clickable app see [Build as an app bundle](#build-as-an-app-bundle-optional). Upgrade later from the menu (see [Updating](#updating)) or with `brew upgrade hotshot`.
+The formula lives in the [`hivecommons/homebrew-hive`](https://github.com/hivecommons/homebrew-hive) tap and builds the tagged release from source on your machine. It installs the `hotshot` command only; for a double-clickable app see [Download the app](#download-the-app) or [Build as an app bundle](#build-as-an-app-bundle-optional). Upgrade later from the menu (see [Updating](#updating)) or with `brew upgrade hotshot`.
+
+### Download the app
+
+Each [release](https://github.com/hivecommons/hotshot/releases/latest) carries a ready-made `Hotshot.app` — one universal build that runs on both Apple silicon and Intel Macs — so installing or updating it is a download instead of a build:
+
+1. Download `hotshot-X.Y.Z-macos.zip` from the release page and unzip it (double-click, or `unzip hotshot-X.Y.Z-macos.zip`).
+2. Verify the download against the checksum published beside it:
+   ```bash
+   shasum -a 256 -c hotshot-X.Y.Z-macos.zip.sha256
+   ```
+3. Drag `Hotshot.app` to `/Applications` (or wherever you want it) and open it.
+
+The download is **not signed**: hotshot has no Apple Developer signing identity yet, so the first time you open it macOS blocks it with a message that it "cannot verify the developer". To open it anyway, go to System Settings > Privacy & Security, scroll down, and click **Open Anyway** (on older macOS, control-click `Hotshot.app` and choose **Open**). Grant Accessibility as in [First-time setup](#first-time-setup) afterwards. The release notes carry the same note on every release that ships an unsigned app.
 
 ### From source
 
@@ -111,8 +124,9 @@ A small camera icon appears in your menu bar — that's hotshot running. It stay
 To get a double-clickable `Hotshot.app` (menu-bar only, no Dock icon) instead of a bare binary, run the bundle script from the repository root on macOS:
 
 ```bash
-scripts/bundle.sh            # builds a release binary and creates ./Hotshot.app
-scripts/bundle.sh --install  # also stops any running hotshot, copies the app to /Applications and launches it
+scripts/bundle.sh              # builds a release binary and creates ./Hotshot.app
+scripts/bundle.sh --install    # also stops any running hotshot, copies the app to /Applications and launches it
+scripts/bundle.sh --universal  # builds one binary for both Apple silicon and Intel (what the release download uses)
 ```
 
 The script runs a release build via `scripts/build.sh`, so the same requirements as above apply.

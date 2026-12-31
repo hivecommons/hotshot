@@ -54,6 +54,10 @@ final class UpdateInstallerTests: XCTestCase {
     /// A bare binary is a child of this process, not an app launch: that is
     /// what keeps a Homebrew copy running under the terminal's permissions.
     func testBinaryTargetsAreLaunchedAsChildren() throws {
+        // This test writes into `root` before anything else has made it (the
+        // installer wiring makes the tree in the other tests), and
+        // `Data.write` does not create intermediate directories.
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
         let script = root.appendingPathComponent("hotshot")
         try Data("#!/bin/sh\nexec sleep 30\n".utf8).write(to: script)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)

@@ -8,7 +8,9 @@
 # was compiled with. Git fixtures cover the version computation (non-git,
 # untagged, tagged, post-tag), the placeholder is restored after every run
 # (so `git describe --dirty` never sees the stamp), a failed build still
-# restores it, and a backup left by a killed run is recovered.
+# restores it, and a backup left by a killed run is recovered. --universal
+# is covered too: the cross-arch swift invocation, the product landing in
+# .build/release, and the same stamp/restore rules.
 #
 # Usage: bash scripts/tests/build.test.sh
 set -u
@@ -61,7 +63,11 @@ REAL_CP="$(command -v cp)"
 
 # swift stub: `swift build -c release` records the version literal it was
 # compiled with (the whole point of build.sh) and produces
-# .build/release/hotshot in cwd.
+# .build/release/hotshot in cwd. A --arch (universal) build instead produces
+# the binary in a separate build tree and --show-bin-path names that tree,
+# as SwiftPM does for cross-arch builds. SWIFT_UNIVERSAL_EMPTY=1 makes the
+# --arch build succeed while placing no binary in that tree, so the guard
+# on the product's existence is exercised too.
 cat >"$STUBS/swift" <<EOF
 #!/usr/bin/env bash
 echo "swift \$*" >>"$LOG"
@@ -70,9 +76,24 @@ if [ "\${SWIFT_FAIL:-0}" = 1 ]; then
     exit 1
 fi
 echo "stamped \$(grep '^public let HOTSHOT_BUILD_VERSION = ' Sources/HotshotCore/BuildVersion.swift | cut -d'"' -f2)" >>"$LOG"
-mkdir -p .build/release
-printf 'BINARY' >.build/release/hotshot
-chmod +x .build/release/hotshot
+case " \$* " in
+    *" --show-bin-path "*)
+        echo "\$(pwd)/.build/universal/Release"
+        exit 0
+        ;;
+    *" --arch "*)
+        if [ "\${SWIFT_UNIVERSAL_EMPTY:-0}" != 1 ]; then
+            mkdir -p .build/universal/Release
+            printf 'UNIVERSAL' >.build/universal/Release/hotshot
+            chmod +x .build/universal/Release/hotshot
+        fi
+        ;;
+    *)
+        mkdir -p .build/release
+        printf 'BINARY' >.build/release/hotshot
+        chmod +x .build/release/hotshot
+        ;;
+esac
 EOF
 chmod +x "$STUBS/swift"
 
@@ -82,11 +103,14 @@ make_project() { # $1 = dir; builds a minimal project skeleton around build.sh
     "$REAL_CP" "$REAL_VERSION_FILE" "$1/Sources/HotshotCore/BuildVersion.swift"
 }
 
-run_build() { # $1 = project dir
-    (cd "$1" && env -i HOME="$TMP" PATH="$STUBS:/usr/bin:/bin" \
+run_build() { # $1 = project dir; remaining args passed to build.sh
+    local proj="$1"
+    shift
+    (cd "$proj" && env -i HOME="$TMP" PATH="$STUBS:/usr/bin:/bin" \
         BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" \
         SWIFT_FAIL="${SWIFT_FAIL:-0}" \
-        bash scripts/build.sh)
+        SWIFT_UNIVERSAL_EMPTY="${SWIFT_UNIVERSAL_EMPTY:-0}" \
+        bash scripts/build.sh "$@")
 }
 
 version_literal() { # $1 = BuildVersion.swift path
@@ -217,6 +241,55 @@ rc=$?
 if [ "$rc" -ne 0 ]; then check "unsafe tag: non-zero exit" 0; else check "unsafe tag: non-zero exit" 1; fi
 if grep -q "^swift " "$LOG"; then check "unsafe tag: build not invoked" 1; else check "unsafe tag: build not invoked" 0; fi
 assert_eq "unsafe tag: placeholder untouched" "dev" "$(version_literal "$PROJ6/Sources/HotshotCore/BuildVersion.swift")"
+
+# ==============================================================================
+# --universal: one binary for arm64 and x86_64, placed where bundle.sh
+# reads it (.build/release/hotshot); the version is stamped the same way
+# ==============================================================================
+PROJ7="$TMP/proj-universal"
+make_project "$PROJ7"
+git_in "$PROJ7" init -q
+git_in "$PROJ7" add -A
+git_in "$PROJ7" commit -q -m initial
+git_in "$PROJ7" tag v0.1.0
+: >"$LOG"
+out="$(run_build "$PROJ7" --universal 2>&1)"
+rc=$?
+assert_eq "universal: exit 0" "0" "$rc"
+grep -q "swift build -c release --arch arm64 --arch x86_64" "$LOG"
+check "universal: cross-arch build invoked" $?
+assert_eq "universal: product copied to .build/release" "UNIVERSAL" "$(cat "$PROJ7/.build/release/hotshot")"
+assert_eq "universal: tagged checkout strips the v prefix" "0.1.0" "$(stamped_from_log)"
+assert_contains "universal: reports the version it stamped" "version 0.1.0" "$out"
+assert_eq "universal: placeholder back after the build" "dev" "$(version_literal "$PROJ7/Sources/HotshotCore/BuildVersion.swift")"
+
+# A failed universal build aborts and still restores the placeholder.
+: >"$LOG"
+out="$(SWIFT_FAIL=1 run_build "$PROJ7" --universal 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "universal (build failure): non-zero exit" 0; else check "universal (build failure): non-zero exit" 1; fi
+assert_eq "universal (build failure): placeholder restored" "dev" "$(version_literal "$PROJ7/Sources/HotshotCore/BuildVersion.swift")"
+
+# A universal build that names a bin path with no binary in it is refused
+# instead of copying a stale .build/release product over as the new one.
+PROJ8="$TMP/proj-universal-empty"
+make_project "$PROJ8"
+: >"$LOG"
+out="$(SWIFT_UNIVERSAL_EMPTY=1 run_build "$PROJ8" --universal 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "universal (no binary): non-zero exit" 0; else check "universal (no binary): non-zero exit" 1; fi
+assert_contains "universal (no binary): names the missing product" "the universal build produced no binary at" "$out"
+if [ -e "$PROJ8/.build/release/hotshot" ]; then check "universal (no binary): nothing copied to .build/release" 1; else check "universal (no binary): nothing copied to .build/release" 0; fi
+assert_eq "universal (no binary): placeholder restored" "dev" "$(version_literal "$PROJ8/Sources/HotshotCore/BuildVersion.swift")"
+
+# An unknown option is refused before the build runs.
+: >"$LOG"
+out="$(run_build "$PROJ7" --nonsense 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "unknown option: non-zero exit" 0; else check "unknown option: non-zero exit" 1; fi
+if grep -q "^swift " "$LOG"; then check "unknown option: build not invoked" 1; else check "unknown option: build not invoked" 0; fi
+assert_contains "unknown option: names the known options" "usage:" "$out"
+assert_eq "unknown option: placeholder restored" "dev" "$(version_literal "$PROJ7/Sources/HotshotCore/BuildVersion.swift")"
 
 # ==============================================================================
 echo

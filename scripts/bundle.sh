@@ -14,8 +14,25 @@ cd "$PROJECT_DIR"
 # scripts/build.sh stamps the git describe version into the binary (and
 # restores the placeholder afterwards), so the bundled app reports it on
 # launch. The version for the Info.plist below is computed after the build
-# so it is the one the binary actually carries.
-bash "$SCRIPT_DIR/build.sh"
+# so it is the one the binary actually carries. --universal forwards to it
+# and builds one binary for both Apple silicon and Intel (issue #544).
+INSTALL=0
+UNIVERSAL=0
+for arg in "$@"; do
+    case "$arg" in
+        --install) INSTALL=1 ;;
+        --universal) UNIVERSAL=1 ;;
+        *)
+            echo "FAIL: unknown option '$arg' (known: --install, --universal)" >&2
+            exit 2
+            ;;
+    esac
+done
+if [ "$UNIVERSAL" -eq 1 ]; then
+    bash "$SCRIPT_DIR/build.sh" --universal
+else
+    bash "$SCRIPT_DIR/build.sh"
+fi
 
 # Releases are v-prefixed semver tags; fall back to 0.0.0 outside a git checkout.
 VERSION="$(git -C "$PROJECT_DIR" describe --tags --always --dirty 2>/dev/null | sed 's/^v//')"
@@ -72,7 +89,7 @@ PLIST
 echo "Done: $APP_BUNDLE"
 echo ""
 
-if [ "${1:-}" = "--install" ]; then
+if [ "$INSTALL" -eq 1 ]; then
     echo "Installing to /Applications..."
     # Kill any running instance so the new build takes effect immediately.
     RUNNING_PID="$(pgrep -x hotshot || true)"

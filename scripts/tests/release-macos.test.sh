@@ -13,11 +13,11 @@
 # Usage: bash scripts/tests/release-macos.test.sh
 set -u
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASER="$HERE/release-macos.sh"
 BUNDLER="$HERE/bundle.sh"
 BUILD_SCRIPT="$HERE/build.sh"
-REAL_VERSION_FILE="$(cd "$HERE/../.." && pwd)/Sources/HotshotCore/BuildVersion.swift"
+REAL_VERSION_FILE="$(cd "$HERE/.." && pwd)/Sources/HotshotCore/BuildVersion.swift"
 PASS=0
 FAIL=0
 

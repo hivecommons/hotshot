@@ -82,7 +82,7 @@ The formula lives in the [`hivecommons/homebrew-hive`](https://github.com/hiveco
 
 ### Download the app
 
-Each [release](https://github.com/hivecommons/hotshot/releases/latest) carries a ready-made `Hotshot.app` — one universal build that runs on both Apple silicon and Intel Macs — so installing or updating it is a download instead of a build:
+From v0.4.0 each [release](https://github.com/hivecommons/hotshot/releases/latest) carries a ready-made `Hotshot.app` — one universal build that runs on both Apple silicon and Intel Macs — so installing or updating it is a download instead of a build (releases before v0.4.0 carry no app; build those from source):
 
 1. Download `hotshot-X.Y.Z-macos.zip` from the release page and unzip it (double-click, or `unzip hotshot-X.Y.Z-macos.zip`).
 2. Verify the download against the checksum published beside it:

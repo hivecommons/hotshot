@@ -154,7 +154,11 @@ final class UpdateControllerTests: XCTestCase {
         answers = [true]
         ended = expectation(description: "quit")
         install = { _ in }
-        controller(app).installUpdate()
+        // Held for the wait below: installUpdate() finishes on a background
+        // queue through a weak self, so a controller nobody keeps alive never
+        // reaches finish() and "quit" is never called.
+        let controller = controller(app)
+        controller.installUpdate()
         XCTAssertEqual(prompts.last?.title, "Update Hotshot from v0.3.1 to v0.4.0?")
         XCTAssertEqual(prompts.last?.buttons, ["Update", "Cancel"])
         wait(for: [ended!], timeout: 5)

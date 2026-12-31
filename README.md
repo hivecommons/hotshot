@@ -142,7 +142,7 @@ What happens next depends on how you installed hotshot:
 | Installed as | What the update does |
 |---|---|
 | Homebrew | Runs `brew update`, then `brew upgrade` for hotshot only, and restarts it. A new release can take a while to reach Homebrew; until then hotshot says so and changes nothing. |
-| `Hotshot.app` in an Applications folder | Downloads the source of that release from GitHub, builds it on your Mac, replaces the app and restarts it. This takes a few minutes and needs Apple's command line developer tools (`xcode-select --install`). To skip the build, download the ready-made app from the release page instead — see [Download the app](#download-the-app). |
+| `Hotshot.app` in an Applications folder | Downloads the release's ready-made app ([#544](https://github.com/hivecommons/hotshot/issues/544)), checks its SHA-256 checksum (and its signature, once releases carry one), replaces the app and restarts it — no build needed. A release without a ready-made app, or one whose download does not check out, falls back to downloading the source and building it on your Mac, which takes a few minutes and needs Apple's command line developer tools (`xcode-select --install`). |
 | Anything else, such as a copy in `/usr/local/bin` | Shows the steps and offers to open the release page. hotshot never asks for administrator rights. |
 
 The version you have stays in place until the new one has started, and comes back if the new one does not start. The menu shows progress. If an update fails, hotshot says why, and the full output is in `~/Library/Logs/Hotshot/update.log`.

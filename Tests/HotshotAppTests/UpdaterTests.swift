@@ -25,6 +25,8 @@ final class UpdaterTests: XCTestCase {
     /// Whether the started copy is still running, by how often it was asked.
     private var isRunning: (Int) -> Bool = { _ in true }
     private var canLaunch = true
+    /// Whether the Mac seems to have Apple's command line developer tools.
+    private var hasDeveloperTools = true
 
     override func setUpWithError() throws {
         try files.createDirectory(at: root, withIntermediateDirectories: true)
@@ -55,7 +57,8 @@ final class UpdaterTests: XCTestCase {
                     stop: { self.stopped += 1 })
             },
             sleep: { [unowned self] in self.slept += $0 },
-            progress: { [unowned self] in self.stages.append($0) }
+            progress: { [unowned self] in self.stages.append($0) },
+            hasDeveloperTools: { [unowned self] in self.hasDeveloperTools }
         ).update(to: release, method: method)
     }
 
@@ -91,12 +94,15 @@ final class UpdaterTests: XCTestCase {
     }
 
     /// `git` and `scripts/bundle.sh`, building an app that says `version`.
+    /// The release's ready-made app is absent (the `curl` for it fails), as
+    /// for every release cut before the app download existed.
     private func updateApp(
         version: String = "0.4.0", identifier: String = Updater.bundleIdentifier, tag: String = "v0.4.0",
         failing: String? = nil, afterBuild: @escaping () throws -> Void = {}
     ) throws {
         try makeApp(at: app, version: "0.3.1")
         try update(.appBundle(path: app.path)) { [unowned self] command in
+            if command.path == "/usr/bin/curl" { return CommandResult(status: 1) }
             if let failing, command.arguments.joined(separator: " ").contains(failing) {
                 return CommandResult(status: 1)
             }
@@ -115,12 +121,18 @@ final class UpdaterTests: XCTestCase {
         try updateApp()
         XCTAssertEqual(installedAppVersion(), "0.4.0")
         XCTAssertEqual(launched, [.app(app)])
-        XCTAssertEqual(stages, [.preparing, .downloading, .building, .checking, .restarting])
+        XCTAssertEqual(
+            stages, [.preparing, .downloading, .downloading, .building, .checking, .restarting])
         XCTAssertEqual(stopped, 0)
         XCTAssertEqual(slept, Updater.settleTime)
         XCTAssertFalse(files.fileExists(atPath: work.path), "nothing is left behind")
 
-        let clone = try XCTUnwrap(commands.first)
+        // The ready-made app is tried first (issue #544); only its failure
+        // falls back to the source.
+        let curl = try XCTUnwrap(commands.first)
+        XCTAssertEqual(curl.path, "/usr/bin/curl")
+        XCTAssertEqual(curl.arguments.last, Updater.appZipURL(for: release).absoluteString)
+        let clone = try XCTUnwrap(commands.first { $0.arguments.first == "clone" })
         XCTAssertEqual(
             clone.arguments,
             [
@@ -144,6 +156,154 @@ final class UpdaterTests: XCTestCase {
             XCTAssertFalse(files.fileExists(atPath: work.path), failing)
         }
         XCTAssertEqual(launched, [])
+    }
+
+    // MARK: - App bundle from the published download (issue #544)
+
+    /// `curl`, `shasum`, `ditto` and `codesign`, delivering a published app
+    /// that says `version`. `digest` overrides the published checksum, and
+    /// `zipVersion`/`identifier` the app inside the zip; the source
+    /// fallback (`git`, `bundle.sh`) is answered too, so a download that
+    /// does not check out can be seen to build instead.
+    private func updateAppFromZip(
+        version: String = "0.4.0", identifier: String = Updater.bundleIdentifier,
+        zipVersion: String? = nil, digest: String? = nil, publishChecksum: Bool = true,
+        signed: Bool = false, validSignature: Bool = true, zipMissing: Bool = false
+    ) throws {
+        try makeApp(at: app, version: "0.3.1")
+        try update(.appBundle(path: app.path)) { [unowned self] command in
+            if command.path == "/usr/bin/curl" {
+                if zipMissing { return CommandResult(status: 1) }
+                guard let flag = command.arguments.firstIndex(of: "-o") else {
+                    return CommandResult(status: 1)
+                }
+                let target = URL(fileURLWithPath: command.arguments[flag + 1])
+                if target.path.hasSuffix(".sha256") {
+                    if publishChecksum {
+                        try "\(digest ?? "gooddigest")  hotshot-0.4.0-macos.zip\n".write(
+                            to: target, atomically: true, encoding: .utf8)
+                    }
+                } else {
+                    XCTAssertTrue(
+                        files.createFile(atPath: target.path, contents: Data("ZIP-BYTES".utf8)))
+                }
+                return CommandResult(status: 0)
+            }
+            if command.path == "/usr/bin/shasum" {
+                return CommandResult(status: 0, output: "gooddigest  \(command.arguments.last ?? "")\n")
+            }
+            if command.path == "/usr/bin/ditto" {
+                try self.makeApp(
+                    at: self.work.appendingPathComponent("download/Hotshot.app"),
+                    version: zipVersion ?? version, identifier: identifier)
+                return CommandResult(status: 0)
+            }
+            if command.path == "/usr/bin/codesign" {
+                if command.arguments.contains("--verify") {
+                    return CommandResult(status: validSignature ? 0 : 1)
+                }
+                return CommandResult(status: signed ? 0 : 1)
+            }
+            if command.arguments.contains("describe") { return CommandResult(status: 0, output: "v0.4.0\n") }
+            if command.path == "/bin/bash" {
+                try self.makeApp(
+                    at: self.work.appendingPathComponent("source/Hotshot.app"), version: version,
+                    identifier: identifier)
+            }
+            return CommandResult(status: 0)
+        }
+    }
+
+    func testThePublishedAppIsDownloadedAndReplaced() throws {
+        try updateAppFromZip()
+        XCTAssertEqual(installedAppVersion(), "0.4.0")
+        XCTAssertEqual(launched, [.app(app)])
+        XCTAssertEqual(stages, [.preparing, .downloading, .checking, .restarting])
+        XCTAssertFalse(files.fileExists(atPath: work.path), "nothing is left behind")
+        // The zip and its checksum were both fetched, and nothing was built.
+        XCTAssertEqual(commands.first?.path, "/usr/bin/curl")
+        XCTAssertTrue(
+            commands.contains { $0.arguments.contains(Updater.appZipURL(for: release).absoluteString) })
+        XCTAssertTrue(
+            commands.contains {
+                $0.arguments.contains(Updater.appZipURL(for: release).absoluteString + ".sha256")
+            })
+        XCTAssertTrue(commands.contains { $0.path == "/usr/bin/shasum" }, "the checksum is verified")
+        XCTAssertFalse(commands.contains { $0.path == "/bin/bash" }, "no build from source")
+        XCTAssertFalse(commands.contains { $0.arguments.first == "clone" }, "no source checkout")
+        XCTAssertFalse(commands.contains { $0.path.contains("sudo") })
+    }
+
+    func testADownloadWithoutItsChecksumFallsBackToTheSource() throws {
+        let cases: [(name: String, digest: String?, publishChecksum: Bool)] = [
+            ("no checksum published", nil, false),
+            ("checksum does not match", "baddigest", true),
+        ]
+        for (name, digest, publishChecksum) in cases {
+            try? files.removeItem(at: applications)
+            // Each case is measured on its own, not on what the earlier
+            // ones already recorded.
+            commands = []
+            stages = []
+            launched = []
+            try updateAppFromZip(digest: digest, publishChecksum: publishChecksum)
+            XCTAssertEqual(installedAppVersion(), "0.4.0", name)
+            XCTAssertTrue(commands.contains { $0.path == "/usr/bin/shasum" }, name)
+            XCTAssertTrue(
+                commands.contains { $0.arguments.first == "clone" }, "\(name): built from source")
+            XCTAssertEqual(launched.count, 1, name)
+        }
+    }
+
+    func testAMissingAppDownloadFallsBackToTheSource() throws {
+        try updateAppFromZip(zipMissing: true)
+        XCTAssertEqual(installedAppVersion(), "0.4.0")
+        XCTAssertTrue(commands.contains { $0.arguments.first == "clone" }, "built from source")
+        XCTAssertFalse(commands.contains { $0.path == "/usr/bin/shasum" })
+        XCTAssertEqual(stages, [.preparing, .downloading, .downloading, .building, .checking, .restarting])
+    }
+
+    /// Only the source build needs the developer tools, so a Mac without
+    /// them is told how to get them instead of anything being run: `git`
+    /// would make macOS pop its install dialog on its own.
+    func testABuildFallbackWithoutDeveloperToolsSaysSoInsteadOfRunning() {
+        hasDeveloperTools = false
+        XCTAssertThrowsError(try updateAppFromZip(zipMissing: true)) { error in
+            let failure = error as? UpdateFailure
+            XCTAssertEqual(failure?.stage, .downloading)
+            XCTAssertTrue(failure?.message.contains("command line developer tools") == true, "\(error)")
+            XCTAssertTrue(failure?.message.contains("xcode-select --install") == true, "\(error)")
+        }
+        XCTAssertEqual(installedAppVersion(), "0.3.1")
+        XCTAssertFalse(
+            commands.contains { $0.arguments.first == "clone" }, "nothing is run without the tools")
+        XCTAssertFalse(files.fileExists(atPath: work.path), "nothing is left behind")
+    }
+
+    func testADownloadedAppThatIsNotTheReleaseFallsBackToTheSource() throws {
+        try updateAppFromZip(zipVersion: "0.3.9")
+        XCTAssertEqual(installedAppVersion(), "0.4.0", "the release asked for was built instead")
+        XCTAssertTrue(commands.contains { $0.arguments.first == "clone" })
+    }
+
+    func testASignedDownloadIsVerifiedBeforeItIsInstalled() throws {
+        try updateAppFromZip(signed: true, validSignature: true)
+        XCTAssertEqual(installedAppVersion(), "0.4.0")
+        XCTAssertTrue(commands.contains { $0.path == "/usr/bin/codesign" && $0.arguments.contains("--verify") })
+        XCTAssertFalse(commands.contains { $0.arguments.first == "clone" }, "no source fallback")
+    }
+
+    func testASignedDownloadThatDoesNotVerifyFallsBackToTheSource() throws {
+        try updateAppFromZip(signed: true, validSignature: false)
+        XCTAssertEqual(installedAppVersion(), "0.4.0", "built from source instead")
+        XCTAssertTrue(commands.contains { $0.arguments.first == "clone" })
+    }
+
+    func testADownloadedAppThatDoesNotStartGoesBackToThePreviousOne() {
+        reports = nil
+        assertFails(.restarting, "went back to the version you had") { try updateAppFromZip() }
+        XCTAssertEqual(installedAppVersion(), "0.3.1")
+        XCTAssertFalse(files.fileExists(atPath: work.path))
     }
 
     func testOnlyTheReleaseThatWasAskedForIsInstalled() {

@@ -97,7 +97,11 @@ Uninstall from this checkout with `./install.sh --uninstall`.
 
 ```
 hotshot-capture [--region|--full] [--no-type] [--dir DIR]
+                [--version] [--check-update] [--update]
 ```
+
+The version and update flags are described in
+[Version and updates](#version-and-updates) below.
 
 - `--region` (default): drag-select a region
 - `--full`: capture the whole screen
@@ -135,8 +139,10 @@ hotshot-capture --update         # updates to the newest release when one is new
 - The update downloads only over HTTPS from this project's own releases,
   replaces the script where it is installed — the `--prefix` you installed
   with is kept — and never uses `sudo`: it only ever writes the file it is.
-- The old script stays in place until the new one has been checked (it is
-  the release asked for, and it runs), and is put back if that check fails.
+- Nothing touches the installed script until the downloaded one has been
+  checked: the staged copy must parse, run, and report exactly the release
+  asked for. After it is installed, the installed copy is verified the same
+  way, and the previous copy is put back if that check fails.
 - Pressing the capture hotkey never contacts the network and never waits
   for an update: the capture path makes no request at all.
 

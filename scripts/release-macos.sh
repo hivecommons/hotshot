@@ -37,13 +37,12 @@ cd "$ROOT"
 REPO="${HOTSHOT_REPO:-hivecommons/hotshot}"
 TAG="${1:-${HOTSHOT_TAG:-}}"
 
-case "$TAG" in
-    v[0-9]*.[0-9]*.[0-9]*) ;;
-    *)
-        echo "FAIL: tag '$TAG' is not v<major>.<minor>.<patch>; the macOS app zip needs a numeric version in its name. When dispatching release-macos.yml by hand, pass the release tag (e.g. v0.3.0) as the 'tag' input." >&2
-        exit 1
-        ;;
-esac
+# Anchored, so a pre-release suffix (v0.2.2-rc1) is refused too: the zip is
+# named hotshot-X.Y.Z-macos.zip and a suffix would leak into that name.
+if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "FAIL: tag '$TAG' is not v<major>.<minor>.<patch>; the macOS app zip needs a numeric version in its name. When dispatching release-macos.yml by hand, pass the release tag (e.g. v0.3.0) as the 'tag' input." >&2
+    exit 1
+fi
 VERSION="${TAG#v}"
 
 APP="Hotshot.app"

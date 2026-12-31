@@ -65,7 +65,9 @@ REAL_CP="$(command -v cp)"
 # compiled with (the whole point of build.sh) and produces
 # .build/release/hotshot in cwd. A --arch (universal) build instead produces
 # the binary in a separate build tree and --show-bin-path names that tree,
-# as SwiftPM does for cross-arch builds.
+# as SwiftPM does for cross-arch builds. SWIFT_UNIVERSAL_EMPTY=1 makes the
+# --arch build succeed while placing no binary in that tree, so the guard
+# on the product's existence is exercised too.
 cat >"$STUBS/swift" <<EOF
 #!/usr/bin/env bash
 echo "swift \$*" >>"$LOG"
@@ -80,9 +82,11 @@ case " \$* " in
         exit 0
         ;;
     *" --arch "*)
-        mkdir -p .build/universal/Release
-        printf 'UNIVERSAL' >.build/universal/Release/hotshot
-        chmod +x .build/universal/Release/hotshot
+        if [ "\${SWIFT_UNIVERSAL_EMPTY:-0}" != 1 ]; then
+            mkdir -p .build/universal/Release
+            printf 'UNIVERSAL' >.build/universal/Release/hotshot
+            chmod +x .build/universal/Release/hotshot
+        fi
         ;;
     *)
         mkdir -p .build/release
@@ -105,6 +109,7 @@ run_build() { # $1 = project dir; remaining args passed to build.sh
     (cd "$proj" && env -i HOME="$TMP" PATH="$STUBS:/usr/bin:/bin" \
         BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" \
         SWIFT_FAIL="${SWIFT_FAIL:-0}" \
+        SWIFT_UNIVERSAL_EMPTY="${SWIFT_UNIVERSAL_EMPTY:-0}" \
         bash scripts/build.sh "$@")
 }
 
@@ -264,6 +269,18 @@ out="$(SWIFT_FAIL=1 run_build "$PROJ7" --universal 2>&1)"
 rc=$?
 if [ "$rc" -ne 0 ]; then check "universal (build failure): non-zero exit" 0; else check "universal (build failure): non-zero exit" 1; fi
 assert_eq "universal (build failure): placeholder restored" "dev" "$(version_literal "$PROJ7/Sources/HotshotCore/BuildVersion.swift")"
+
+# A universal build that names a bin path with no binary in it is refused
+# instead of copying a stale .build/release product over as the new one.
+PROJ8="$TMP/proj-universal-empty"
+make_project "$PROJ8"
+: >"$LOG"
+out="$(SWIFT_UNIVERSAL_EMPTY=1 run_build "$PROJ8" --universal 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then check "universal (no binary): non-zero exit" 0; else check "universal (no binary): non-zero exit" 1; fi
+assert_contains "universal (no binary): names the missing product" "the universal build produced no binary at" "$out"
+if [ -e "$PROJ8/.build/release/hotshot" ]; then check "universal (no binary): nothing copied to .build/release" 1; else check "universal (no binary): nothing copied to .build/release" 0; fi
+assert_eq "universal (no binary): placeholder restored" "dev" "$(version_literal "$PROJ8/Sources/HotshotCore/BuildVersion.swift")"
 
 # An unknown option is refused before the build runs.
 : >"$LOG"

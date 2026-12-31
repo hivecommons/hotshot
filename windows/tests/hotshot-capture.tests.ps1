@@ -1605,18 +1605,23 @@ Describe 'Invoke-HotshotUpdate (script install)' {
         $f = $script:Fixture
         $before = [System.IO.File]::ReadAllText($f.ScriptPath)
         $beforeModule = [System.IO.File]::ReadAllText($f.ModulePath)
-        # The staging copy of the rename-based replace (#554): a Copy-Item
-        # whose destination is the "<name>.new" file beside the installed
-        # one fails; every other Copy-Item the module makes (the staged
-        # release's own copy, the backups, the restore) is passed through
-        # to the real cmdlet, module-qualified so the mock cannot recurse.
-        Mock Copy-Item -ModuleName HotshotCapture {
-            if ("$Destination" -like '*.new') {
-                throw [System.IO.IOException]::new('disk full')
-            }
-            Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters
+        # The staging copy of the rename-based replace (#554): the
+        # "<name>.new" destination beside the installed module is held
+        # open with no sharing, so the module's real Copy-Item onto it
+        # fails the way a full disk or a locked install folder would — no
+        # Copy-Item mock, which Pester 6 cannot pass through for the
+        # module's own staging copies (Get-HotshotStagedRelease's copy
+        # binds the mock's splatted parameters badly and dies as a
+        # ParameterBindingException on the wrong branch).
+        $locked = "$($f.ModulePath).new"
+        $lock = [System.IO.File]::Open($locked, [System.IO.FileMode]::Create,
+            [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        try {
+            $code = Invoke-FixtureUpdate
+        } finally {
+            $lock.Close()
+            Remove-Item -LiteralPath $locked -Force -ErrorAction SilentlyContinue
         }
-        $code = Invoke-FixtureUpdate
         $code | Should -Be 1
         "$($f.Err)" | Should -Match 'previous copy was put back'
         [System.IO.File]::ReadAllText($f.ScriptPath) | Should -Be $before

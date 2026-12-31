@@ -82,6 +82,7 @@ public final class Updater {
     private let launch: (LaunchTarget, [String: String]) throws -> LaunchedCopy
     private let sleep: (TimeInterval) -> Void
     private let progress: (UpdateStage) -> Void
+    private let hasDeveloperTools: () -> Bool
     private let files = FileManager.default
 
     /// `workDirectory` belongs to the updater: it is emptied before and after
@@ -91,13 +92,15 @@ public final class Updater {
         run: @escaping (Command) throws -> CommandResult,
         launch: @escaping (LaunchTarget, [String: String]) throws -> LaunchedCopy,
         sleep: @escaping (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
-        progress: @escaping (UpdateStage) -> Void
+        progress: @escaping (UpdateStage) -> Void,
+        hasDeveloperTools: @escaping () -> Bool = developerToolsInstalled
     ) {
         self.workDirectory = workDirectory
         self.run = run
         self.launch = launch
         self.sleep = sleep
         self.progress = progress
+        self.hasDeveloperTools = hasDeveloperTools
     }
 
     private var receipt: URL { workDirectory.appendingPathComponent("receipt") }
@@ -229,11 +232,24 @@ public final class Updater {
         // download instead of minutes of compiling. Any problem with it —
         // the release carries no zip, the checksum does not match, the app
         // is not the release asked for — falls through to building the
-        // tagged source, which always works and is only slower.
+        // tagged source, which is only slower (and needs the developer
+        // tools, checked below before anything is run).
         if let downloaded = downloadApp(release) {
             progress(.checking)
             try installApp(downloaded, at: app, to: release)
             return
+        }
+        // Building the source is the only step that needs Apple's command
+        // line developer tools, and running `git` on a Mac without them
+        // makes macOS pop its install dialog, so the user is told what to
+        // do before anything is run.
+        guard hasDeveloperTools() else {
+            throw UpdateFailure(
+                stage: .downloading,
+                message: "\(release.tag) has no ready-made app Hotshot can use, so it has to be built "
+                    + "on this Mac, and that needs Apple's command line developer tools. To install "
+                    + "them, open Terminal and run:\n\nxcode-select --install\n\n"
+                    + "Then choose the update again.")
         }
         try updateAppFromSource(at: app, to: release)
     }

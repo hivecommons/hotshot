@@ -10,7 +10,6 @@ final class UpdateControllerTests: XCTestCase {
     private let release = ReleaseVersion(tag: "v0.4.0")!
     private let page = "https://github.com/hivecommons/hotshot/releases/tag/v0.4.0"
 
-    private var hasDeveloperTools = true
     private var answers: [Bool] = []
     private var prompts: [UpdatePrompt] = []
     private var log: [String] = []
@@ -26,7 +25,6 @@ final class UpdateControllerTests: XCTestCase {
             build: build, method: method, defaults: defaults, isEnabled: { true },
             fetch: { [unowned self] in $0(.success(self.release)) },
             effects: UpdateController.Effects(
-                hasDeveloperTools: { [unowned self] in self.hasDeveloperTools },
                 ask: { [unowned self] prompt in
                     self.prompts.append(prompt)
                     if self.prompts.count > 1 { self.ended?.fulfill() }
@@ -133,9 +131,7 @@ final class UpdateControllerTests: XCTestCase {
     }
 
     func testCopiesThatCannotUpdateThemselvesGetTheReleasePageAndSteps() {
-        hasDeveloperTools = false
         for (method, step) in [
-            (app, "xcode-select --install"),
             (.manual(.runningAsRoot), "without sudo"),
             (.manual(.appNotReplaceable), "Move Hotshot.app to Applications"),
             (.manual(.copiedBinary), "From source"),
@@ -148,6 +144,20 @@ final class UpdateControllerTests: XCTestCase {
         }
         controller(app).installUpdate()
         XCTAssertEqual(log, [], "Cancel opens nothing")
+    }
+
+    /// An app-bundle update is never turned away for missing developer
+    /// tools (issue #544): the ready-made app download needs none, and the
+    /// Updater is the one that says what a source build is missing.
+    func testAnAppWithoutDeveloperToolsStillStartsTheUpdate() {
+        answers = [true]
+        ended = expectation(description: "quit")
+        install = { _ in }
+        controller(app).installUpdate()
+        XCTAssertEqual(prompts.last?.title, "Update Hotshot from v0.3.1 to v0.4.0?")
+        XCTAssertEqual(prompts.last?.buttons, ["Update", "Cancel"])
+        wait(for: [ended!], timeout: 5)
+        XCTAssertEqual(log, ["INFO update.started v0.4.0", "INFO update.installed v0.4.0", "quit"])
     }
 
     func testDeveloperToolsAreFoundWhereTheTestsRun() {

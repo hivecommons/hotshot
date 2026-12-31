@@ -109,7 +109,6 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 fetchLatestRelease { result in DispatchQueue.main.async { completion(result) } }
             },
             effects: UpdateController.Effects(
-                hasDeveloperTools: developerToolsInstalled,
                 ask: { [unowned self] prompt in self.ask(prompt) },
                 openPage: { [unowned self] url in self.workspace.open(url) },
                 install: { [unowned self] release, method, progress in

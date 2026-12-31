@@ -50,7 +50,6 @@ public func developerToolsInstalled() -> Bool {
 public final class UpdateController {
     /// What the controller needs from the app and the system.
     public struct Effects {
-        let hasDeveloperTools: () -> Bool
         /// Show a message box; true when the first button was picked.
         let ask: (UpdatePrompt) -> Bool
         let openPage: (URL) -> Void
@@ -61,7 +60,6 @@ public final class UpdateController {
         let quit: () -> Void
 
         public init(
-            hasDeveloperTools: @escaping () -> Bool,
             ask: @escaping (UpdatePrompt) -> Bool,
             openPage: @escaping (URL) -> Void,
             install: @escaping (ReleaseVersion, InstallMethod, @escaping (UpdateStage) -> Void) throws -> Void,
@@ -69,7 +67,6 @@ public final class UpdateController {
             resumeWatchers: @escaping () -> Void,
             quit: @escaping () -> Void
         ) {
-            self.hasDeveloperTools = hasDeveloperTools
             self.ask = ask
             self.openPage = openPage
             self.install = install
@@ -178,14 +175,13 @@ public final class UpdateController {
     /// What the user has to do, when hotshot cannot do it for them.
     private func manualSteps() -> String? {
         switch method {
-        case .homebrew:
+        // An app-bundle update downloads the release's ready-made app
+        // (issue #544), which needs no developer tools, so it is never
+        // turned away here: when the release carries no usable download
+        // and the tagged source has to be built instead, the Updater says
+        // what is missing once it gets that far.
+        case .homebrew, .appBundle:
             return nil
-        case .appBundle:
-            return effects.hasDeveloperTools()
-                ? nil
-                : "Hotshot is built on your Mac, and that needs Apple's command line developer tools. "
-                    + "To install them, open Terminal and run:\n\nxcode-select --install\n\n"
-                    + "Then choose the update again."
         case .manual(.runningAsRoot):
             return "Hotshot is running as an administrator (root), and it does not update itself that way. "
                 + "Quit it, start it again without sudo, and choose the update again."

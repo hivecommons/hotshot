@@ -25,6 +25,8 @@ final class UpdaterTests: XCTestCase {
     /// Whether the started copy is still running, by how often it was asked.
     private var isRunning: (Int) -> Bool = { _ in true }
     private var canLaunch = true
+    /// Whether the Mac seems to have Apple's command line developer tools.
+    private var hasDeveloperTools = true
 
     override func setUpWithError() throws {
         try files.createDirectory(at: root, withIntermediateDirectories: true)
@@ -55,7 +57,8 @@ final class UpdaterTests: XCTestCase {
                     stop: { self.stopped += 1 })
             },
             sleep: { [unowned self] in self.slept += $0 },
-            progress: { [unowned self] in self.stages.append($0) }
+            progress: { [unowned self] in self.stages.append($0) },
+            hasDeveloperTools: { [unowned self] in self.hasDeveloperTools }
         ).update(to: release, method: method)
     }
 
@@ -258,6 +261,23 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(commands.contains { $0.arguments.first == "clone" }, "built from source")
         XCTAssertFalse(commands.contains { $0.path == "/usr/bin/shasum" })
         XCTAssertEqual(stages, [.preparing, .downloading, .downloading, .building, .checking, .restarting])
+    }
+
+    /// Only the source build needs the developer tools, so a Mac without
+    /// them is told how to get them instead of anything being run: `git`
+    /// would make macOS pop its install dialog on its own.
+    func testABuildFallbackWithoutDeveloperToolsSaysSoInsteadOfRunning() {
+        hasDeveloperTools = false
+        XCTAssertThrowsError(try updateAppFromZip(zipMissing: true)) { error in
+            let failure = error as? UpdateFailure
+            XCTAssertEqual(failure?.stage, .downloading)
+            XCTAssertTrue(failure?.message.contains("command line developer tools") == true, "\(error)")
+            XCTAssertTrue(failure?.message.contains("xcode-select --install") == true, "\(error)")
+        }
+        XCTAssertEqual(installedAppVersion(), "0.3.1")
+        XCTAssertFalse(
+            commands.contains { $0.arguments.first == "clone" }, "nothing is run without the tools")
+        XCTAssertFalse(files.fileExists(atPath: work.path), "nothing is left behind")
     }
 
     func testADownloadedAppThatIsNotTheReleaseFallsBackToTheSource() throws {

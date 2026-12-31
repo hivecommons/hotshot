@@ -1,0 +1,92 @@
+name: Release
+
+# Release workflow for a tagged release: the changelog gate, then the
+# ready-made Hotshot.app (issue #544). scripts/release-macos.sh builds the
+# universal app with scripts/bundle.sh --universal from the tagged commit,
+# attaches hotshot-X.Y.Z-macos.zip and its SHA-256 checksum to the GitHub
+# release, and — only while the HOTSHOT_MACOS_SIGNING_* secrets are unset,
+# because the project has no Apple Developer signing identity yet — appends
+# the plain not-signed note to the release notes. The workflow and the
+# Windows MSI workflow in release-windows.yml share the name "Release" and
+# the same trigger set, so a hand-pushed tag builds both.
+#
+# Triggers (same shape and reasons as release-windows.yml):
+#   push (tags v*)          a tag pushed by a person or a PAT fires this
+#                           workflow directly.
+#   workflow_dispatch       manual run: pass the release tag (e.g. v0.3.0)
+#                           as the `tag` input.
+#   workflow_call           a caller workflow (the release automation) can
+#                           run this as a job and pass the tag it just cut.
+#
+# GitHub never starts a workflow run from an event the repository's default
+# GITHUB_TOKEN created, so a tag published by scripts/release.sh cut in
+# release.yml does NOT fire the push trigger above; release.yml calls this
+# workflow with the tag it just released.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach (e.g. v0.3.0); defaults to the ref this run was dispatched on'
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach (e.g. v0.3.0); defaults to the ref this run was started on'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  changelog:
+    name: Changelog guard (tag and CHANGELOG.md agree)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build from the tagged commit, whatever way the run was started
+          # (same ref rule as the macos-zip job below). Full history: the
+          # guard reads CHANGELOG.md at every tagged commit, and a depth-1
+          # checkout carries no other tags.
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Every release tag has its CHANGELOG.md section
+        run: bash scripts/changelog-tags.sh
+  macos-zip:
+    name: Build and attach the macOS app
+    needs: changelog
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build from the tagged commit, whatever way the run was started:
+          # the tag input when given (dispatch/call), otherwise the ref the
+          # event ran on (the tag itself for a tag push).
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Build, zip and attach Hotshot.app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOTSHOT_TAG: ${{ inputs.tag || github.ref_name }}
+          # Signing and notarization stay off until the project has an
+          # Apple Developer signing identity (issue #544): when these
+          # secrets appear, the same job signs and notarizes with no
+          # further change. See scripts/release-macos.sh for what each one
+          # holds.
+          HOTSHOT_MACOS_SIGNING_P12: ${{ secrets.HOTSHOT_MACOS_SIGNING_P12 }}
+          HOTSHOT_MACOS_SIGNING_PASSWORD: ${{ secrets.HOTSHOT_MACOS_SIGNING_PASSWORD }}
+          HOTSHOT_MACOS_SIGNING_IDENTITY: ${{ secrets.HOTSHOT_MACOS_SIGNING_IDENTITY }}
+          HOTSHOT_NOTARY_KEY: ${{ secrets.HOTSHOT_NOTARY_KEY }}
+          HOTSHOT_NOTARY_KEY_ID: ${{ secrets.HOTSHOT_NOTARY_KEY_ID }}
+          HOTSHOT_NOTARY_ISSUER: ${{ secrets.HOTSHOT_NOTARY_ISSUER }}
+        run: bash scripts/release-macos.sh

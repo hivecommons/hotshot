@@ -11,7 +11,15 @@
 # the stamp itself would otherwise make `git describe --dirty` report every
 # scripted build as dirty.
 #
-# Usage: bash scripts/build.sh
+# Usage: bash scripts/build.sh [--universal]
+#
+# --universal builds one binary that runs on both Apple silicon and Intel
+# Macs (`swift build --arch arm64 --arch x86_64`, issue #544): the release
+# workflow zips that app for download, so a user never needs to match the
+# zip to their Mac. The universal product lands in a different SwiftPM
+# build tree (.build/apple/Products/Release), so it is copied to the
+# .build/release/hotshot path the plain build uses and that
+# scripts/bundle.sh reads.
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -64,4 +72,25 @@ mv "$STAMPED_FILE" "$VERSION_FILE"
 
 echo "Building release binary (version $VERSION)..."
 cd "$PROJECT_DIR"
-swift build -c release
+case "${1:-}" in
+    --universal) UNIVERSAL=1 ;;
+    "") UNIVERSAL=0 ;;
+    *)
+        echo "usage: $0 [--universal]" >&2
+        exit 2
+        ;;
+esac
+if [ "$UNIVERSAL" -eq 1 ]; then
+    swift build -c release --arch arm64 --arch x86_64
+    # Ask SwiftPM where the cross-arch build put the product instead of
+    # hardcoding .build/apple/Products/Release.
+    BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+    if [ ! -f "$BIN_DIR/hotshot" ]; then
+        echo "FAIL: the universal build produced no binary at $BIN_DIR/hotshot" >&2
+        exit 1
+    fi
+    mkdir -p .build/release
+    cp "$BIN_DIR/hotshot" .build/release/hotshot
+else
+    swift build -c release
+fi

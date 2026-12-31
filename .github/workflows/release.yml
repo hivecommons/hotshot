@@ -11,7 +11,8 @@ name: Release
 # release it outputs the tag, and the windows-msi job calls
 # release-windows.yml for it: a tag published with the default GITHUB_TOKEN
 # (git push or Git Data API) never starts that workflow's own `push: tags`
-# trigger. The tap bump runs in
+# trigger. The macos-zip job calls release-macos.yml the same way to attach
+# the ready-made Hotshot.app zip and its checksum (issue #544). The tap bump runs in
 # its own job beside windows-msi, not inside the release job: a rerun of
 # `cut` after a release is published writes no tag output, so a transient
 # tap failure inside the release job would have skipped the MSI for good.
@@ -80,3 +81,16 @@ jobs:
       tag: ${{ needs.release.outputs.tag }}
     permissions:
       contents: write
+
+  macos-zip:
+    name: Build and attach the macOS app
+    needs: release
+    if: needs.release.outputs.tag != ''
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    permissions:
+      contents: write
+    # scripts/release-macos.sh reads the signing and notarization secrets;
+    # a called workflow sees no secrets unless the caller hands them over.
+    secrets: inherit

@@ -19,6 +19,16 @@
 # (grim/slurp + wl-copy + wtype/ydotool; window focus via sway/hyprland IPC).
 #
 # Usage: hotshot-capture.sh [--region|--full] [--no-type] [--dir DIR]
+#                         [--version] [--check-update] [--update]
+#
+#   --version      print the installed version ("hotshot dev" for a checkout
+#                  copy; install.sh records the release it installs)
+#   --check-update ask this project's releases whether a newer one is
+#                  published (one short HTTPS request, only when run)
+#   --update       replace this script in place with the newest release when
+#                  it is newer (linux/README.md, "Version and updates");
+#                  the capture hotkey never contacts the network or waits
+#                  for an update
 set -u
 
 # Bounded local diagnostic sink (issue #414): in the documented primary launch
@@ -35,6 +45,13 @@ HOTSHOT_LOG_MAX_BYTES="${HOTSHOT_LOG_MAX_BYTES:-65536}"
 # by run id even when concurrent captures interleave. The id is the start time
 # plus this pid; neither is sensitive (#77).
 HOTSHOT_RUN_ID="$(date +%Y%m%d-%H%M%S 2>/dev/null)-$$"
+
+# Installed version (#542), recorded by linux/install.sh when it installs:
+# the same git-describe release scripts/build.sh stamps into the macOS
+# binary's BuildVersion.swift. The committed placeholder is "dev", so a
+# checkout copy — or one installed from a checkout that is not exactly at a
+# release tag — reports "dev", and --update never moves such a copy.
+HOTSHOT_VERSION="dev"
 
 MODE="region"
 DO_TYPE=1
@@ -153,12 +170,189 @@ if [ "$valid_max_bytes" -ne 1 ]; then
         "HOTSHOT_LOG_MAX_BYTES='$invalid_max_bytes' is not a positive integer; using 65536"
 fi
 
+# --- version and self-update (#542) -------------------------------------------
+# These commands run from a terminal on purpose, unlike the documented
+# primary launch mode (a hotkey with no terminal), so they print straight to
+# stdout/stderr where the user is looking: they use neither die() (whose
+# desktop notification and capture-log mirror exist for hotkey launches)
+# nor log_event, and the capture path below never calls into them —
+# pressing the hotkey contacts no network and waits for no update.
+update_fail() { # $@ = message; exits 1
+    echo "hotshot: $*" >&2
+    exit 1
+}
+
+# Compare two dotted numeric versions field by field (#542): echoes "<", "="
+# or ">" rather than an exit code, which cannot carry all three states.
+# Missing trailing fields count as 0, so 0.3 equals 0.3.0.
+version_cmp() { # $1, $2 = versions like 0.3.1
+    local -a a b
+    local i n va vb
+    IFS=. read -r -a a <<<"$1"
+    IFS=. read -r -a b <<<"$2"
+    n="${#a[@]}"
+    [ "${#b[@]}" -gt "$n" ] && n="${#b[@]}"
+    for ((i = 0; i < n; i++)); do
+        va="${a[i]:-0}"
+        vb="${b[i]:-0}"
+        if [ "$va" -lt "$vb" ]; then
+            printf '<'
+            return
+        fi
+        if [ "$va" -gt "$vb" ]; then
+            printf '>'
+            return
+        fi
+    done
+    printf '='
+}
+
+# True when $1 is a plain dotted numeric version (X.Y.Z), the only shape the
+# update commands compare and stamp; "dev", prerelease suffixes and anything
+# else are not.
+is_release_version() {
+    [[ "$1" =~ ^[0-9]+(\.[0-9]+)*$ ]]
+}
+
+# Endpoints for the version commands (#542): this project's own releases,
+# over HTTPS, carrying nothing about the user — an anonymous GET with no
+# query string. The archive tarball is the "Source (tar.gz)" asset of the
+# release the API names. HOTSHOT_UPDATE_TIMEOUT bounds every request so a
+# blocked network cannot hang the terminal.
+HOTSHOT_RELEASE_API="https://api.github.com/repos/hivecommons/hotshot/releases/latest"
+HOTSHOT_RELEASE_TARBALL="https://github.com/hivecommons/hotshot/archive/refs/tags"
+HOTSHOT_UPDATE_TIMEOUT="${HOTSHOT_UPDATE_TIMEOUT:-5}"
+
+# Scratch directory of a running --update; a script-level (not function
+# local) variable because the EXIT trap that removes it fires after the
+# function has returned.
+UPDATE_TMP=""
+
+# Fetch $1 over HTTPS with a short timeout, echoing the body, using whichever
+# of curl/wget is installed. Fails when neither is installed or the request
+# does not succeed (the callers say which, with their own messages).
+fetch_https() { # $1 = url
+    if have curl; then
+        curl -fsSL --max-time "$HOTSHOT_UPDATE_TIMEOUT" "$1"
+    elif have wget; then
+        wget -q -t 1 -T "$HOTSHOT_UPDATE_TIMEOUT" -O - "$1"
+    fi
+}
+
+# Echo the newest published release's version (X.Y.Z, no "v"), nothing on
+# failure. The API's JSON is parsed without jq: jq is an optional dependency
+# CLI detection already refuses to require.
+latest_release_version() {
+    local body tag ver
+    body="$(fetch_https "$HOTSHOT_RELEASE_API")" || return 1
+    tag="$(printf '%s\n' "$body" | tr -d '\r' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    [ -n "$tag" ] || return 1
+    ver="${tag#v}"
+    is_release_version "$ver" || return 1
+    printf '%s' "$ver"
+}
+
+# `hotshot-capture --check-update`: say whether a newer release is published.
+# Looks only when run, one short request, sends nothing about the user.
+cmd_check_update() {
+    local latest
+    have curl || have wget || update_fail "cannot check for updates — install 'curl' or 'wget'"
+    latest="$(latest_release_version)" ||
+        update_fail "could not read the latest release from $HOTSHOT_RELEASE_API"
+    if [ "$HOTSHOT_VERSION" = "dev" ]; then
+        echo "hotshot dev (development copy); latest release: $latest"
+        return 0
+    fi
+    case "$(version_cmp "$HOTSHOT_VERSION" "$latest")" in
+        "<") echo "hotshot $HOTSHOT_VERSION -> $latest is available; run 'hotshot-capture --update' to install it" ;;
+        "=") echo "hotshot $HOTSHOT_VERSION (up to date)" ;;
+        *) echo "hotshot $HOTSHOT_VERSION is newer than the latest release ($latest) — not updating" ;;
+    esac
+}
+
+# `hotshot-capture --update`: replace this script in place with the newest
+# release when it is newer, and do nothing when it is not. A development
+# copy (no recorded version), or one ahead of the latest release, is never
+# moved backwards. The download is HTTPS from this project's own releases
+# only, the installed path (and so the --prefix install.sh used) is kept,
+# and no sudo is ever run: the script only ever writes the file it is.
+cmd_update() {
+    local self latest tgz new staged got backup
+    if [ "$HOTSHOT_VERSION" = "dev" ]; then
+        echo "hotshot dev (development copy) — not updating; install a release with linux/install.sh"
+        return 0
+    fi
+    have curl || have wget || update_fail "cannot update — install 'curl' or 'wget'"
+    latest="$(latest_release_version)" ||
+        update_fail "could not read the latest release from $HOTSHOT_RELEASE_API"
+    case "$(version_cmp "$HOTSHOT_VERSION" "$latest")" in
+        "<") : ;;
+        "=") echo "hotshot $HOTSHOT_VERSION — already up to date"; return 0 ;;
+        *) echo "hotshot $HOTSHOT_VERSION is newer than the latest release ($latest) — not updating"; return 0 ;;
+    esac
+    # The copy being updated is the one this process runs from; resolve it to
+    # an absolute path so a relative invocation still updates the right file.
+    # (A vanished directory leaves an unwritable path, which the next line
+    # reports.)
+    self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+    [ -w "$self" ] || update_fail "cannot write $self — check its permissions (the updater never uses sudo)"
+    UPDATE_TMP="$(mktemp -d)" || update_fail "cannot create a temporary directory"
+    trap 'rm -rf "$UPDATE_TMP"' EXIT
+    tgz="$UPDATE_TMP/release.tar.gz"
+    fetch_https "$HOTSHOT_RELEASE_TARBALL/v$latest.tar.gz" >"$tgz" ||
+        update_fail "could not download v$latest from $HOTSHOT_RELEASE_TARBALL/v$latest.tar.gz"
+    tar -xzf "$tgz" -C "$UPDATE_TMP" || update_fail "could not unpack the v$latest release tarball"
+    # GitHub names the archive root directory after the release; the glob
+    # accepts whatever it is. A tarball without the script (or one holding
+    # several roots) matches no single file.
+    local matches=()
+    matches=("$UPDATE_TMP"/*/linux/hotshot-capture.sh)
+    if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ]; then
+        update_fail "the v$latest release tarball has no linux/hotshot-capture.sh"
+    fi
+    new="${matches[0]}"
+    # Stamp the target release into the staged copy — the same placeholder
+    # rewrite linux/install.sh performs — and check it before anything
+    # touches the installed script: it must parse, run, and report exactly
+    # the release that was asked for.
+    staged="$UPDATE_TMP/hotshot-capture.new"
+    sed "s/^HOTSHOT_VERSION=\"dev\"\$/HOTSHOT_VERSION=\"$latest\"/" "$new" >"$staged" ||
+        update_fail "could not stage the v$latest script"
+    bash -n "$staged" || update_fail "the downloaded v$latest script does not parse"
+    got="$(bash "$staged" --version)" || update_fail "the downloaded v$latest script does not run"
+    [ "$got" = "hotshot $latest" ] || update_fail "the downloaded script is not v$latest (it reported '$got')"
+    # The old script stays in place until the new one has been checked, and
+    # is put back if the check of the installed copy fails.
+    backup="$UPDATE_TMP/hotshot-capture.old"
+    cp "$self" "$backup" || update_fail "could not back up $self"
+    if ! install -m 755 "$staged" "$self"; then
+        update_fail "could not install the v$latest script over $self"
+    fi
+    if ! got="$(bash "$self" --version)" || [ "$got" != "hotshot $latest" ]; then
+        cp "$backup" "$self"
+        update_fail "the installed v$latest script did not verify — the previous copy was put back"
+    fi
+    echo "Updated: $self (hotshot $HOTSHOT_VERSION -> $latest)"
+}
+
 # --- argument parsing (after the helpers so a bad option is mirrored) --------
 while [ $# -gt 0 ]; do
     case "$1" in
         --region) MODE="region" ;;
         --full) MODE="full" ;;
         --no-type) DO_TYPE=0 ;;
+        --version)
+            echo "hotshot $HOTSHOT_VERSION"
+            exit 0
+            ;;
+        --check-update)
+            cmd_check_update
+            exit 0
+            ;;
+        --update)
+            cmd_update
+            exit 0
+            ;;
         --dir)
             shift
             SHOT_DIR="${1:?--dir requires a directory argument}"

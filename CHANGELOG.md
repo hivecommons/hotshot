@@ -6,6 +6,7 @@ All notable changes to hotshot are documented in this file. The format is based 
 
 ### Added
 
+- Linux: `hotshot-capture --version` prints the installed version (`hotshot dev` for a checkout copy; `linux/install.sh` records the release it installs, the same git-describe release `scripts/build.sh` stamps into the macOS binary), `--check-update` says whether a newer release is published — one short anonymous HTTPS request, made only when run — and `--update` replaces the script in place with the newest release when one is newer: a development copy or one ahead of the latest release is never moved backwards, the download is HTTPS from this project's own releases only, the install prefix is kept, no `sudo` is run, and the old copy stays until the new one has been verified as the release asked for (and is put back if it is not). The capture hotkey never contacts the network or waits for an update; `linux/README.md` documents the commands (#542).
 - Linux / Windows: every line mirrored into the capture log now starts with a local timestamp and a `run=<start time>-<pid>` token, so lines from concurrent or successive hotkey captures sharing one log can be told apart; `runbooks/injection-failure.md` says to filter by run token (#517).
 
 - Guard: `scripts/runbook-events.sh` now also checks runbook table rows whose first cell is marked `Log line` — free-form log text neither event-named nor fatal — and requires the quoted text to appear in `Sources/`, `linux/` or `windows/`, so a rename cannot leave a runbook row that matches no line any build writes (#489).

@@ -51,8 +51,10 @@ that cannot build, install, upgrade or uninstall fails the PR.
 
 [`release-windows.yml`](../../.github/workflows/release-windows.yml)
 builds `hotshot-<version>-x64.msi` from the tag, attaches it to the
-GitHub release, and uploads the generated winget manifest set as a workflow
-artifact (`winget-manifest`). It fires on a `v*` tag push, and also accepts
+GitHub release together with its SHA-256
+(`hotshot-<version>-x64.msi.sha256`, which `hotshot-capture.ps1 -Update`
+checks the package it downloads against, #543), and uploads the generated
+winget manifest set as a workflow artifact (`winget-manifest`). It fires on a `v*` tag push, and also accepts
 `workflow_dispatch` (pass the tag, e.g. `v0.3.0`, as the `tag` input) and
 `workflow_call` (same input), so a release workflow can run it as a job.
 

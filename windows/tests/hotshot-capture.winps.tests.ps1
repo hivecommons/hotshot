@@ -119,6 +119,26 @@ $r.clipFailure = @($clipWarnings | ForEach-Object { "$_" }) -join '|'
 # call above has been mirrored into it.
 $r.logText = if (Test-Path $env:HOTSHOT_LOG_FILE) { (Get-Content -Raw $env:HOTSHOT_LOG_FILE) -replace "`r?`n", '|' } else { '' }
 
+# Issue #543: the version and self-update helpers must behave identically
+# under Windows PowerShell 5. Objects are flattened into strings so the
+# child/host comparison below stays an equality on scalars.
+$r.versionCmpOlder = Compare-HotshotVersion -Left '0.3.1' -Right '0.3.2'
+$r.versionCmpNumeric = Compare-HotshotVersion -Left '0.10' -Right '0.9'
+$r.versionCmpEqual = Compare-HotshotVersion -Left '0.3' -Right '0.3.0'
+$r.releaseVersionOk = Test-HotshotReleaseVersion -Version '0.3.1'
+$r.releaseVersionNo = Test-HotshotReleaseVersion -Version 'v0.3.1'
+$r.updateMessageDev = Get-HotshotUpdateMessage -Current 'dev' -Latest '0.3.2'
+$r.updateMessageNewer = Get-HotshotUpdateMessage -Current '0.3.1' -Latest '0.3.2'
+$r.versionStamp = Set-HotshotVersionStamp -Text "a`r`n`$script:HotshotVersion = 'dev'`r`nb" -Version '0.3.2'
+$r.installedScriptVersion = Get-HotshotInstalledVersion -ScriptVersion '0.3.1' -GetMsiInstall { [pscustomobject]@{ Installed = $false; Version = ''; Machine = $false } }
+$r.installedMsiVersion = Get-HotshotInstalledVersion -ScriptVersion 'dev' -GetMsiInstall { [pscustomobject]@{ Installed = $true; Version = '0.3.1'; Machine = $false } }
+$msiNone = Get-HotshotMsiInstall -GetEntries { @([pscustomobject]@{ DisplayName = 'other app'; DisplayVersion = '1.0'; PSPath = 'HKCU:\x' }) }
+$r.msiNone = "$($msiNone.Installed)|$($msiNone.Version)|$($msiNone.Machine)"
+$msiUser = Get-HotshotMsiInstall -GetEntries { @([pscustomobject]@{ DisplayName = 'hotshot'; DisplayVersion = '0.3.1'; PSPath = 'Microsoft.PowerShell.Core\Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1}' }) }
+$r.msiUser = "$($msiUser.Installed)|$($msiUser.Version)|$($msiUser.Machine)"
+$msiMachine = Get-HotshotMsiInstall -GetEntries { @([pscustomobject]@{ DisplayName = 'hotshot'; DisplayVersion = '0.3.1'; PSPath = 'Microsoft.PowerShell.Core\Registry::HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1}' }) }
+$r.msiMachine = "$($msiMachine.Installed)|$($msiMachine.Version)|$($msiMachine.Machine)"
+
 $r | ConvertTo-Json -Compress
 '@
 
@@ -166,9 +186,30 @@ function Add-HotshotDiagnosticLog {
     param([string]$Line)
     Write-StubCall 'Add-HotshotDiagnosticLog'
 }
+function Get-HotshotInstalledVersion {
+    param([string]$ScriptVersion = 'dev')
+    Write-StubCall 'Get-HotshotInstalledVersion'
+    return $ScriptVersion
+}
+function Get-HotshotLatestRelease {
+    param([string]$ApiUrl)
+    Write-StubCall 'Get-HotshotLatestRelease'
+    return [pscustomobject]@{ Version = $env:HOTSHOT_TEST_LATEST; MsiUrl = $null; MsiSha256Url = $null }
+}
+function Get-HotshotUpdateMessage {
+    param([string]$Current, [string]$Latest)
+    Write-StubCall 'Get-HotshotUpdateMessage'
+    return "update-message:current=$Current latest=$Latest"
+}
+function Invoke-HotshotUpdate {
+    param([string]$ScriptPath, [string]$ModulePath, [string]$ScriptVersion)
+    Write-StubCall 'Invoke-HotshotUpdate'
+    return 0
+}
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog, Format-HotshotDiagnostic
+    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog, Format-HotshotDiagnostic, `
+    Get-HotshotInstalledVersion, Get-HotshotLatestRelease, Get-HotshotUpdateMessage, Invoke-HotshotUpdate
 '@
 
     # Driver for the entry script: shadows Start-Process (functions win over
@@ -180,6 +221,13 @@ function Start-Process {
     Add-Content -Path $env:HOTSHOT_TEST_LOG -Value "Start-Process:$FilePath"
 }
 & $env:HOTSHOT_TEST_SCRIPT -Dir $env:HOTSHOT_TEST_DIR
+exit $LASTEXITCODE
+'@
+
+    # Driver for the version commands (#543): no Start-Process shim needed,
+    # the dispatch exits before any capture step.
+    $script:VersionDriver = @'
+& $env:HOTSHOT_TEST_SCRIPT -Version
 exit $LASTEXITCODE
 '@
 
@@ -309,6 +357,25 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             # The warnings the earlier probe calls raised are mirrored too.
             $script:Got.logText | Should -Match ([regex]::Escape('hotshot [WARN] injection.focus_lost'))
         }
+
+        It 'compares versions, stamps and resolves the install the same as the pwsh host (issue #543)' {
+            $script:Got.versionCmpOlder | Should -Be '<'
+            $script:Got.versionCmpNumeric | Should -Be '>'
+            $script:Got.versionCmpEqual | Should -Be '='
+            $script:Got.releaseVersionOk | Should -Be (Test-HotshotReleaseVersion -Version '0.3.1')
+            $script:Got.releaseVersionOk | Should -BeTrue
+            $script:Got.releaseVersionNo | Should -Be (Test-HotshotReleaseVersion -Version 'v0.3.1')
+            $script:Got.releaseVersionNo | Should -BeFalse
+            $script:Got.updateMessageDev | Should -Be (Get-HotshotUpdateMessage -Current 'dev' -Latest '0.3.2')
+            $script:Got.updateMessageNewer | Should -Be (Get-HotshotUpdateMessage -Current '0.3.1' -Latest '0.3.2')
+            $script:Got.versionStamp | Should -Be (Set-HotshotVersionStamp -Text "a`r`n`$script:HotshotVersion = 'dev'`r`nb" -Version '0.3.2')
+            $script:Got.versionStamp | Should -Match ([regex]::Escape("`$script:HotshotVersion = '0.3.2'"))
+            $script:Got.installedScriptVersion | Should -Be '0.3.1'
+            $script:Got.installedMsiVersion | Should -Be '0.3.1'
+            $script:Got.msiNone | Should -Be 'False||False'
+            $script:Got.msiUser | Should -Be 'True|0.3.1|False'
+            $script:Got.msiMachine | Should -Be 'True|0.3.1|True'
+        }
     }
 
     Context 'hotshot-capture.ps1 entry script' {
@@ -354,6 +421,24 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
                 'Add-HotshotDiagnosticLog'
             )
         }
+
+        It 'answers -Version from the placeholder, before any capture step (issue #543)' {
+            $driver = Join-Path $script:TempRoot 'version-driver.ps1'
+            Set-Content -Path $driver -Value $script:VersionDriver
+            # -Version passes no -Dir; keep the entry script's default off
+            # the runner's Pictures folder.
+            $origDir = $env:HOTSHOT_DIR
+            $env:HOTSHOT_DIR = Join-Path $script:TempRoot 'shots'
+            try {
+                $result = Invoke-WinPS -File $driver
+            } finally {
+                if ($null -ne $origDir) { $env:HOTSHOT_DIR = $origDir } else { Remove-Item Env:HOTSHOT_DIR -ErrorAction SilentlyContinue }
+            }
+
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            $result.Stdout[-1] | Should -Be 'hotshot dev'
+            Read-StubCallLog | Should -Be @('Get-HotshotInstalledVersion')
+        }
     }
 
     Context 'install.ps1 installer' {
@@ -388,6 +473,17 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $uninstall.Stdout -join "`n" | Should -Match 'hotshot uninstalled'
             Test-Path $script:InstallDir | Should -BeFalse
             Test-Path $script:ShortcutPath | Should -BeFalse
+        }
+
+        It 'records the checkout release into the installed copy (issue #543)' {
+            $install = Invoke-WinPS -File $script:InstallerSrc
+
+            $install.ExitCode | Should -Be 0 -Because $install.Stderr
+            # The CI checkout is not at a release tag and carries no tags,
+            # so the stamp is the 'dev' placeholder.
+            (Get-Content -Raw (Join-Path $script:InstallDir 'hotshot-capture.ps1')) |
+                Should -Match ([regex]::Escape("`$script:HotshotVersion = 'dev'"))
+            $install.Stdout -join "`n" | Should -Match 'Version:'
         }
     }
 }

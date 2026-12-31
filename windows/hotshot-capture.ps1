@@ -15,14 +15,69 @@
 #        unknown                    -> "[path] "  (historical default)
 #
 # Usage: powershell -ExecutionPolicy Bypass -File hotshot-capture.ps1 [-NoType] [-Dir <folder>]
+#        powershell -ExecutionPolicy Bypass -File hotshot-capture.ps1 -Version | -CheckUpdate | -Update
+#
+#   -Version      print the installed version ("hotshot dev" for a checkout
+#                 copy; windows\install.ps1 records the release it installs,
+#                 and an MSI install reports the version Windows recorded
+#                 for the package)
+#   -CheckUpdate  ask this project's releases whether a newer one is
+#                 published (one short HTTPS request, only when run)
+#   -Update       update to the newest release when it is newer, the way
+#                 hotshot was installed (windows/README.md, "Version and
+#                 updates"); the capture hotkey never contacts the network
+#                 or waits for an update
 [CmdletBinding()]
 param(
     [switch]$NoType,
-    [string]$Dir = "$(if ($env:HOTSHOT_DIR) { $env:HOTSHOT_DIR } else { Join-Path ([Environment]::GetFolderPath('MyPictures')) 'hotshot' })"
+    [string]$Dir = "$(if ($env:HOTSHOT_DIR) { $env:HOTSHOT_DIR } else { Join-Path ([Environment]::GetFolderPath('MyPictures')) 'hotshot' })",
+    [switch]$Version,
+    [switch]$CheckUpdate,
+    [switch]$Update
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Installed version (#543), recorded by windows\install.ps1 and the -Update
+# command when they install a release: the same git-describe release
+# scripts/build.sh stamps into the macOS binary's BuildVersion.swift and
+# linux/install.sh records for the Linux script. The committed placeholder
+# is 'dev', so a checkout copy — or one installed from a checkout that is
+# not exactly at a release tag — reports 'dev', and -Update never moves such
+# a copy. An install made from the hotshot-X.Y.Z-x64.msi package reports the
+# version Windows recorded for the package instead (Get-HotshotInstalledVersion).
+$script:HotshotVersion = 'dev'
+
 Import-Module (Join-Path $PSScriptRoot 'HotshotCapture.psm1') -Force
+
+# --- version and self-update (#543) -------------------------------------------
+# These commands run from a terminal on purpose, unlike the hotkey launch
+# (whose console is hidden), so they print straight to stdout/stderr where
+# the user is looking: they use neither Fail (whose toast and capture-log
+# mirror exist for hotkey launches) nor the diagnostic events, and the
+# capture path below never calls into them — pressing the hotkey contacts
+# no network and waits for no update.
+if ($Version) {
+    Write-Output ("hotshot " + (Get-HotshotInstalledVersion -ScriptVersion $script:HotshotVersion))
+    exit 0
+}
+if ($CheckUpdate) {
+    $releaseApi = 'https://api.github.com/repos/hivecommons/hotshot/releases/latest'
+    try {
+        $latestRelease = Get-HotshotLatestRelease -ApiUrl $releaseApi
+    } catch {
+        $reason = $_.Exception.GetBaseException().GetType().Name
+        [Console]::Error.WriteLine("hotshot: could not read the latest release from $releaseApi ($reason)")
+        exit 1
+    }
+    $installedVersion = Get-HotshotInstalledVersion -ScriptVersion $script:HotshotVersion
+    Write-Output (Get-HotshotUpdateMessage -Current $installedVersion -Latest $latestRelease.Version)
+    exit 0
+}
+if ($Update) {
+    exit (Invoke-HotshotUpdate -ScriptPath $PSCommandPath -ModulePath (Join-Path $PSScriptRoot 'HotshotCapture.psm1') `
+            -ScriptVersion $script:HotshotVersion)
+}
 
 function Fail([string]$msg) {
     $line = "hotshot: $msg"

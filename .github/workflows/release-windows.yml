@@ -106,6 +106,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "gh release upload failed with exit code $LASTEXITCODE"
           }
+          # Publish the package's SHA-256 next to it (sha256sum's format),
+          # which hotshot-capture.ps1 -Update checks the MSI it downloads
+          # against (#543).
+          $hash = (Get-FileHash "hotshot-$env:VERSION-x64.msi" -Algorithm SHA256).Hash
+          Set-Content -Path "hotshot-$env:VERSION-x64.msi.sha256" -Value "$hash  hotshot-$env:VERSION-x64.msi"
+          gh release upload $env:TAG "hotshot-$env:VERSION-x64.msi.sha256" --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release upload (sha256) failed with exit code $LASTEXITCODE"
+          }
       - name: Generate winget manifest
         shell: pwsh
         run: packaging/winget/make-manifest.ps1 -Version $env:VERSION -MsiPath "hotshot-$env:VERSION-x64.msi" -OutputDir winget-manifest

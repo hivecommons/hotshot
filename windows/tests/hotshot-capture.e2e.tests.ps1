@@ -139,9 +139,44 @@ function Add-HotshotDiagnosticLog {
     Write-StubCall 'Add-HotshotDiagnosticLog' @{ Line = $Line }
 }
 
+# Version and self-update stubs (#543): steered by env vars the way the
+# capture stubs are, so the entry script's dispatch is checked without any
+# registry read or network request.
+#   HOTSHOT_TEST_MSI_VERSION  the version Get-HotshotInstalledVersion reports
+#                             (unset -> the -ScriptVersion placeholder)
+#   HOTSHOT_TEST_LATEST       the version Get-HotshotLatestRelease reports
+#   HOTSHOT_TEST_LATEST_FAIL '1' -> Get-HotshotLatestRelease throws
+#   HOTSHOT_TEST_UPDATE_EXIT the exit code Invoke-HotshotUpdate returns
+function Get-HotshotInstalledVersion {
+    param([string]$ScriptVersion = 'dev')
+    Write-StubCall 'Get-HotshotInstalledVersion' @{ ScriptVersion = $ScriptVersion }
+    if ($env:HOTSHOT_TEST_MSI_VERSION) { return $env:HOTSHOT_TEST_MSI_VERSION }
+    return $ScriptVersion
+}
+
+function Get-HotshotLatestRelease {
+    param([string]$ApiUrl)
+    Write-StubCall 'Get-HotshotLatestRelease' @{ ApiUrl = $ApiUrl }
+    if ($env:HOTSHOT_TEST_LATEST_FAIL -eq '1') { throw [System.Net.WebException]::new('offline') }
+    [pscustomobject]@{ Version = $env:HOTSHOT_TEST_LATEST; MsiUrl = $null; MsiSha256Url = $null }
+}
+
+function Get-HotshotUpdateMessage {
+    param([string]$Current, [string]$Latest)
+    Write-StubCall 'Get-HotshotUpdateMessage' @{ Current = $Current; Latest = $Latest }
+    return "update-message:current=$Current latest=$Latest"
+}
+
+function Invoke-HotshotUpdate {
+    param([string]$ScriptPath, [string]$ModulePath, [string]$ScriptVersion)
+    Write-StubCall 'Invoke-HotshotUpdate' @{ ScriptPath = $ScriptPath; ModulePath = $ModulePath; ScriptVersion = $ScriptVersion }
+    return [int]$env:HOTSHOT_TEST_UPDATE_EXIT
+}
+
 Export-ModuleMember -Function Wait-HotshotClipboardImage, Resolve-HotshotDirectory, Get-HotshotShotPath, `
     Get-HotshotVerboseLogging, Get-RedactedPath, New-HotshotClipboardDataObject, Set-HotshotClipboardDataObject, Get-TargetCli, `
-    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog, Format-HotshotDiagnostic
+    Get-HotshotTypedText, Invoke-HotshotInjection, Show-HotshotFailureNotification, Add-HotshotDiagnosticLog, Format-HotshotDiagnostic, `
+    Get-HotshotInstalledVersion, Get-HotshotLatestRelease, Get-HotshotUpdateMessage, Invoke-HotshotUpdate
 '@
 
     # Defined in the child's top scope, so the script resolves Start-Process
@@ -203,7 +238,8 @@ Describe 'hotshot-capture.ps1' {
         if ($null -ne $script:OrigHotshotDir) { $env:HOTSHOT_DIR = $script:OrigHotshotDir } else { Remove-Item Env:HOTSHOT_DIR -ErrorAction SilentlyContinue }
         if ($null -ne $script:OrigVerboseLogging) { $env:HOTSHOT_VERBOSE_LOGGING = $script:OrigVerboseLogging } else { Remove-Item Env:HOTSHOT_VERBOSE_LOGGING -ErrorAction SilentlyContinue }
         Remove-Item Env:HOTSHOT_TEST_SCRIPT, Env:HOTSHOT_TEST_LOG, Env:HOTSHOT_TEST_IMAGE, Env:HOTSHOT_TEST_CLI, `
-            Env:HOTSHOT_TEST_RESERVE_FAIL, Env:HOTSHOT_TEST_SAVE_FAIL -ErrorAction SilentlyContinue
+            Env:HOTSHOT_TEST_RESERVE_FAIL, Env:HOTSHOT_TEST_SAVE_FAIL, `
+            Env:HOTSHOT_TEST_MSI_VERSION, Env:HOTSHOT_TEST_LATEST, Env:HOTSHOT_TEST_LATEST_FAIL, Env:HOTSHOT_TEST_UPDATE_EXIT -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
     }
 
@@ -550,5 +586,93 @@ Describe 'hotshot-capture.ps1' {
         $result.Stderr | Should -Match 'HotshotCapture\.psm1'
         (Get-StubCall 'Start-Process').Count | Should -Be 0
         Test-Path $script:ShotDir | Should -BeFalse
+    }
+}
+
+Describe 'hotshot-capture.ps1 version and update commands (#543)' {
+    BeforeEach {
+        $script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hotshot-capture-e2e-' + [guid]::NewGuid())
+        New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
+        Copy-Item $script:CaptureSrc (Join-Path $script:TempRoot 'hotshot-capture.ps1')
+        Set-Content -Path (Join-Path $script:TempRoot 'HotshotCapture.psm1') -Value $script:StubModule
+        $env:HOTSHOT_TEST_SCRIPT = Join-Path $script:TempRoot 'hotshot-capture.ps1'
+        $env:HOTSHOT_TEST_LOG = Join-Path $script:TempRoot 'calls.jsonl'
+        $script:StderrFile = Join-Path $script:TempRoot 'stderr.txt'
+        $script:ShotDir = Join-Path $script:TempRoot 'nested' 'shots'
+        $script:ExpectedShot = Join-Path $script:ShotDir 'hotshot-stub.png'
+        # The version commands pass no -Dir, so keep the entry script's
+        # default off the runner's Pictures folder.
+        $env:HOTSHOT_DIR = Join-Path $script:TempRoot 'shots'
+    }
+
+    AfterEach {
+        Remove-Item Env:HOTSHOT_TEST_SCRIPT, Env:HOTSHOT_TEST_LOG, Env:HOTSHOT_TEST_MSI_VERSION, `
+            Env:HOTSHOT_TEST_LATEST, Env:HOTSHOT_TEST_LATEST_FAIL, Env:HOTSHOT_TEST_UPDATE_EXIT, Env:HOTSHOT_DIR -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
+    }
+
+    It '-Version prints the placeholder of a checkout copy and runs no capture step' {
+        $result = Invoke-CaptureScript -Arguments '-Version'
+
+        $result.ExitCode | Should -Be 0 -Because $result.Stderr
+        $result.Stdout[-1] | Should -Be 'hotshot dev'
+        $calls = Read-StubCallLog
+        $calls.Count | Should -Be 1
+        $calls[0].fn | Should -Be 'Get-HotshotInstalledVersion'
+        $calls[0].ScriptVersion | Should -Be 'dev'
+    }
+
+    It '-Version reports the version the module resolves for an MSI install' {
+        $env:HOTSHOT_TEST_MSI_VERSION = '0.3.1'
+        $result = Invoke-CaptureScript -Arguments '-Version'
+
+        $result.ExitCode | Should -Be 0 -Because $result.Stderr
+        $result.Stdout[-1] | Should -Be 'hotshot 0.3.1'
+    }
+
+    It '-CheckUpdate prints the message for the resolved versions' {
+        $env:HOTSHOT_TEST_LATEST = '0.3.2'
+        $result = Invoke-CaptureScript -Arguments '-CheckUpdate'
+
+        $result.ExitCode | Should -Be 0 -Because $result.Stderr
+        $result.Stdout[-1] | Should -Be 'update-message:current=dev latest=0.3.2'
+        $release = Get-StubCall 'Get-HotshotLatestRelease'
+        $release.Count | Should -Be 1
+        $release[0].ApiUrl | Should -Be 'https://api.github.com/repos/hivecommons/hotshot/releases/latest'
+    }
+
+    It '-CheckUpdate exits 1 with a hotshot error when the release cannot be read' {
+        $env:HOTSHOT_TEST_LATEST_FAIL = '1'
+        $result = Invoke-CaptureScript -Arguments '-CheckUpdate'
+
+        $result.ExitCode | Should -Be 1
+        $result.Stderr | Should -Match 'hotshot: could not read the latest release from https://api\.github\.com/repos/hivecommons/hotshot/releases/latest'
+    }
+
+    It '-Update hands the running script, its module and the placeholder to the updater' {
+        $env:HOTSHOT_TEST_UPDATE_EXIT = '1'
+        $result = Invoke-CaptureScript -Arguments '-Update'
+
+        $result.ExitCode | Should -Be 1
+        $update = Get-StubCall 'Invoke-HotshotUpdate'
+        $update.Count | Should -Be 1
+        $update[0].ScriptPath | Should -Be $env:HOTSHOT_TEST_SCRIPT
+        $update[0].ModulePath | Should -Be (Join-Path $script:TempRoot 'HotshotCapture.psm1')
+        $update[0].ScriptVersion | Should -Be 'dev'
+    }
+
+    It '-Update propagates a successful updater exit code' {
+        $env:HOTSHOT_TEST_UPDATE_EXIT = '0'
+        $result = Invoke-CaptureScript -Arguments '-Update'
+
+        $result.ExitCode | Should -Be 0 -Because $result.Stderr
+    }
+
+    It 'a capture run makes no version call at all (the hotkey contacts no network)' {
+        $result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage -Cli 'claude'
+        $result.ExitCode | Should -Be 0 -Because $result.Stderr
+        Get-StubCall 'Get-HotshotLatestRelease' | Should -BeNullOrEmpty
+        Get-StubCall 'Invoke-HotshotUpdate' | Should -BeNullOrEmpty
+        Get-StubCall 'Get-HotshotInstalledVersion' | Should -BeNullOrEmpty
     }
 }

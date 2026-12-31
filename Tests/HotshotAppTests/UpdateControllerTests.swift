@@ -131,11 +131,12 @@ final class UpdateControllerTests: XCTestCase {
     }
 
     func testCopiesThatCannotUpdateThemselvesGetTheReleasePageAndSteps() {
-        for (method, step) in [
+        let cases: [(InstallMethod, String)] = [
             (.manual(.runningAsRoot), "without sudo"),
             (.manual(.appNotReplaceable), "Move Hotshot.app to Applications"),
             (.manual(.copiedBinary), "From source"),
-        ] {
+        ]
+        for (method, step) in cases {
             answers = [true]
             controller(method).installUpdate()
             XCTAssertEqual(prompts.last?.title, "Hotshot v0.4.0 is available")

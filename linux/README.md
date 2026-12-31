@@ -115,6 +115,13 @@ folder and a path in the terminal input; press Enter when ready. With
 the installer's missing-helper report and the dependencies for your session;
 if only typing fails, read [focus tracking](#parity-notes) and [Logging](#logging).
 
+When `notify-send` is installed, every capture run also posts a desktop
+notification under the `hotshot` title: `"Screenshot captured (CLI: …)"` on a
+clean run, or `"Screenshot saved, but typing or the clipboard failed (CLI: …);
+see the hotshot log"` when an `injection.*` or `clipboard.*` warning was logged
+(see [Logging](#logging) for the log's location). Fatal failures that stop the
+run early are also shown as a desktop notification.
+
 ## Version and updates
 
 The script has no menu, so showing the version and updating are commands:

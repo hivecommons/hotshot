@@ -268,11 +268,15 @@ public final class Updater {
         else { return nil }
         // The checksum file is what the release pins the zip with — the
         // same `shasum` output scripts/release-macos.sh publishes
-        // ("<digest>  hotshot-X.Y.Z-macos.zip").
-        guard let published = try? String(contentsOf: checksum, encoding: .utf8),
-            let expected = published.split(whereSeparator: \.isWhitespace).first,
-            let computed = try? run(Command("/usr/bin/shasum", ["-a", "256", zip.path])),
+        // ("<digest>  hotshot-X.Y.Z-macos.zip"). The downloaded zip is
+        // digested before the pin is read, the way the README tells a
+        // user to check the download by hand, so a release that published
+        // no checksum still has its download digested before the source
+        // fallback takes over.
+        guard let computed = try? run(Command("/usr/bin/shasum", ["-a", "256", zip.path])),
             computed.status == 0,
+            let published = try? String(contentsOf: checksum, encoding: .utf8),
+            let expected = published.split(whereSeparator: \.isWhitespace).first,
             computed.output.split(separator: " ").first == expected
         else { return nil }
         // ditto, not unzip: it keeps permissions and the bundle structure.

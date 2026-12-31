@@ -238,6 +238,11 @@ final class UpdaterTests: XCTestCase {
         ]
         for (name, digest, publishChecksum) in cases {
             try? files.removeItem(at: applications)
+            // Each case is measured on its own, not on what the earlier
+            // ones already recorded.
+            commands = []
+            stages = []
+            launched = []
             try updateAppFromZip(digest: digest, publishChecksum: publishChecksum)
             XCTAssertEqual(installedAppVersion(), "0.4.0", name)
             XCTAssertTrue(commands.contains { $0.path == "/usr/bin/shasum" }, name)

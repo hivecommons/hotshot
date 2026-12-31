@@ -136,10 +136,16 @@ echo "\${LIPO_ARCHS:-x86_64 arm64}"
 EOF
 
 # security stub: always succeeds and records its arguments (the real import
-# would need a certificate).
+# would need a certificate). `import` also records the imported file's size,
+# so the suite can pin that the decoded certificate is non-empty: OpenSSL 3's
+# `base64 -d` discards a final input line with no trailing newline (exit 0,
+# no output), so a `printf '%s'` decode would import an empty sign.p12.
 cat >"$STUBS/security" <<EOF
 #!/usr/bin/env bash
 echo "security \$*" >>"$LOG"
+if [ "\$1" = "import" ]; then
+    echo "security-import-bytes \$(wc -c <"\$2")" >>"$LOG"
+fi
 exit 0
 EOF
 
@@ -154,10 +160,21 @@ fi
 exit 0
 EOF
 
-# xcrun stub: notarytool submit/staple succeed and are recorded.
+# xcrun stub: notarytool submit/staple succeed and are recorded. `submit`
+# also records the --key file's size, so the suite can pin that the decoded
+# notary key is non-empty (see the security stub's note).
 cat >"$STUBS/xcrun" <<EOF
 #!/usr/bin/env bash
 echo "xcrun \$*" >>"$LOG"
+if [ "\$1 \$2" = "notarytool submit" ]; then
+    prev=""
+    for a in "\$@"; do
+        if [ "\$prev" = "--key" ]; then
+            echo "notarytool-key-bytes \$(wc -c <"\$a")" >>"$LOG"
+        fi
+        prev="\$a"
+    done
+fi
 exit 0
 EOF
 
@@ -467,6 +484,7 @@ assert_contains "signing: keychain partition list set" "security set-key-partiti
 assert_contains "signing: app signed with the identity" "codesign --force --timestamp --options runtime --keychain" "$log"
 assert_contains "signing: signature verified" "codesign --verify --strict Hotshot.app" "$log"
 assert_contains "signing: reports the signature" "signed Hotshot.app with 'Developer ID Application: Hive Commons'" "$out"
+assert_eq "signing: decoded certificate is non-empty (aGVsbG8= is 5 bytes; empty means the decode dropped the newline-less line)" "5" "$(sed -n 's/^security-import-bytes //p' "$LOG" | tail -1)"
 if grep -q "release edit" "$log"; then check "signing: no not-signed note appended" 1; else check "signing: no not-signed note appended" 0; fi
 
 # a partial set of signing secrets fails loudly
@@ -504,6 +522,7 @@ assert_contains "notarization: waits for the verdict" "--wait" "$log"
 assert_contains "notarization: app stapled" "xcrun notarytool staple Hotshot.app" "$log"
 assert_eq "notarization: zip re-built after stapling" "2" "$(grep -c "ditto -c -k --keepParent Hotshot.app hotshot-0.2.2-macos.zip" "$LOG")"
 assert_contains "notarization: reports it" "notarized and stapled" "$out"
+assert_eq "notarization: decoded notary key is non-empty (aGVsbG8= is 5 bytes; empty means the decode dropped the newline-less line)" "5" "$(sed -n 's/^notarytool-key-bytes //p' "$LOG" | tail -1)"
 # the checksum is of the final (re-zipped) bytes
 assert_eq "notarization: checksum matches the final zip" "$(cat "$PROJ/hotshot-0.2.2-macos.zip.sha256")" "$(printf '%s' "$(cat "$PROJ/hotshot-0.2.2-macos.zip")" | /usr/bin/shasum -a 256 | cut -d' ' -f1)  hotshot-0.2.2-macos.zip"
 

@@ -1180,4 +1180,5 @@ Export-ModuleMember -Function Get-TargetCli, Get-HotshotTypedText, ConvertTo-Sen
     Set-HotshotClipboardDataObject, Invoke-HotshotInjection, `
     Compare-HotshotVersion, Test-HotshotReleaseVersion, Get-HotshotUpdateTimeout, Get-HotshotMsiInstall, `
     Get-HotshotInstalledVersion, Get-HotshotLatestRelease, Get-HotshotUpdateMessage, `
-    Set-HotshotVersionStamp, Get-HotshotStagedRelease, Invoke-HotshotUpdate
+    Set-HotshotVersionStamp, Invoke-HotshotVersionProbe, `
+    Get-HotshotStagedRelease, Invoke-HotshotUpdate

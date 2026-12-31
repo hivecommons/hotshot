@@ -1166,7 +1166,12 @@ function Update-HotshotInstalledCopy {
             # as delete-then-rename, and a kill in that gap leaves the
             # install path with no file at all.
             Copy-Item -LiteralPath $f.Source -Destination "$($f.Target).new" -Force -ErrorAction Stop
-            [System.IO.File]::Replace("$($f.Target).new", $f.Target, $null)
+            # The third argument is the backup ReplaceFile writes the
+            # replaced copy to; there is none (the module keeps its own
+            # backup above). [NullString]::Value passes that null — a bare
+            # $null binds to a .NET string parameter as "", which
+            # File.Replace rejects ("The value cannot be an empty string").
+            [System.IO.File]::Replace("$($f.Target).new", $f.Target, [NullString]::Value)
         }
     } catch {
         foreach ($f in $files) {

@@ -13,13 +13,14 @@ BeforeAll {
     $script:CaptureSrc = Join-Path $PSScriptRoot '..' 'hotshot-capture.ps1'
     $script:ModuleSrc = Join-Path $PSScriptRoot '..' 'HotshotCapture.psm1'
     $script:AhkSrc = Join-Path $PSScriptRoot '..' 'hotshot.ahk'
+    $script:SourceDir = Join-Path $PSScriptRoot '..'
     $script:StartMenu = [Environment]::GetFolderPath('StartMenu')
     $script:ShortcutPath = Join-Path $script:StartMenu 'Programs\hotshot.lnk'
     $script:OrigLocalAppData = $env:LOCALAPPDATA
 
     function Invoke-Installer {
-        param([string[]]$Arguments = @(), [string]$Installer = $script:InstallerSrc)
-        $output = & pwsh -NoProfile -ExecutionPolicy Bypass -File $Installer @Arguments *>&1 |
+        param([string[]]$Arguments = @(), [string]$Installer = $script:InstallerSrc, [string]$Pwsh = 'pwsh')
+        $output = & $Pwsh -NoProfile -ExecutionPolicy Bypass -File $Installer @Arguments *>&1 |
             Out-String
         [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
     }
@@ -168,5 +169,102 @@ Describe 'install.ps1' {
         Join-Path $script:InstallDir 'hotshot-capture.ps1' | Should -Exist
         Join-Path $script:InstallDir 'hotshot.ahk' | Should -Not -Exist
         $script:ShortcutPath | Should -Exist
+    }
+}
+
+Describe 'install.ps1 version stamping (#543)' {
+    BeforeEach {
+        $script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hotshot-install-stamp-' + [guid]::NewGuid())
+        New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
+        $env:LOCALAPPDATA = $script:TempRoot
+        $script:InstallDir = Join-Path $script:TempRoot 'Hotshot'
+        Remove-Item -Force -ErrorAction SilentlyContinue $script:ShortcutPath
+
+        # A fake source folder (what install.ps1 runs from) plus a fake git
+        # that answers `describe --tags --exact-match` with a chosen tag, so
+        # the stamping is checked without a tagged checkout.
+        $script:FakeSource = Join-Path $script:TempRoot 'source'
+        New-Item -ItemType Directory -Force -Path $script:FakeSource | Out-Null
+        foreach ($name in @('install.ps1', 'hotshot-capture.ps1', 'HotshotCapture.psm1', 'hotshot.ahk')) {
+            Copy-Item (Join-Path $script:SourceDir $name) (Join-Path $script:FakeSource $name)
+        }
+        $script:OrigPath = $env:PATH
+        $script:PwshPath = (Get-Command pwsh).Source
+    }
+
+    AfterEach {
+        Remove-Item -Force -ErrorAction SilentlyContinue $script:ShortcutPath
+        $env:LOCALAPPDATA = $script:OrigLocalAppData
+        $env:PATH = $script:OrigPath
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
+    }
+
+    function New-FakeGit {
+        param([string]$Tag, [int]$ExitCode = 0)
+        $git = Join-Path $script:FakeSource 'git.cmd'
+        Set-Content -Path $git -Value "@echo $Tag`r`n@exit /b $ExitCode"
+        $env:PATH = "$script:FakeSource;$script:OrigPath"
+    }
+
+    It "records the checkout's exact release tag, without the leading v" {
+        New-FakeGit -Tag 'v9.8.7'
+        $result = Invoke-Installer -Installer (Join-Path $script:FakeSource 'install.ps1')
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        (Get-Content -Raw (Join-Path $script:InstallDir 'hotshot-capture.ps1')) |
+            Should -Match ([regex]::Escape("`$script:HotshotVersion = '9.8.7'"))
+        $result.Output | Should -Match '9\.8\.7'
+    }
+
+    It 'accepts a tag that carries no leading v' {
+        New-FakeGit -Tag '9.8.7'
+        $result = Invoke-Installer -Installer (Join-Path $script:FakeSource 'install.ps1')
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        (Get-Content -Raw (Join-Path $script:InstallDir 'hotshot-capture.ps1')) |
+            Should -Match ([regex]::Escape("`$script:HotshotVersion = '9.8.7'"))
+    }
+
+    It 'installs dev from a tag that is not a plain release version' {
+        New-FakeGit -Tag 'v0.4.0-beta.1'
+        $result = Invoke-Installer -Installer (Join-Path $script:FakeSource 'install.ps1')
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        (Get-Content -Raw (Join-Path $script:InstallDir 'hotshot-capture.ps1')) |
+            Should -Match ([regex]::Escape("`$script:HotshotVersion = 'dev'"))
+        $result.Output | Should -Match 'dev'
+    }
+
+    It 'installs dev when git names no exact tag (a checkout between releases)' {
+        New-FakeGit -Tag '' -ExitCode 128
+        $result = Invoke-Installer -Installer (Join-Path $script:FakeSource 'install.ps1')
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        (Get-Content -Raw (Join-Path $script:InstallDir 'hotshot-capture.ps1')) |
+            Should -Match ([regex]::Escape("`$script:HotshotVersion = 'dev'"))
+    }
+
+    It 'installs dev when git is not installed' {
+        $noGit = Join-Path $script:TempRoot 'no-git-on-path'
+        New-Item -ItemType Directory -Force -Path $noGit | Out-Null
+        $env:PATH = $noGit
+        $result = Invoke-Installer -Installer (Join-Path $script:FakeSource 'install.ps1') -Pwsh $script:PwshPath
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        (Get-Content -Raw (Join-Path $script:InstallDir 'hotshot-capture.ps1')) |
+            Should -Match ([regex]::Escape("`$script:HotshotVersion = 'dev'"))
+    }
+
+    It 'refuses to install a source whose script has no placeholder to stamp' {
+        New-FakeGit -Tag 'v9.8.7'
+        $source = Join-Path $script:FakeSource 'hotshot-capture.ps1'
+        $withoutPlaceholder = (Get-Content -Raw $source).Replace("`$script:HotshotVersion = 'dev'", '$script:HotshotVersion = ''none''')
+        Set-Content -Path $source -Value $withoutPlaceholder
+
+        $result = Invoke-Installer -Installer (Join-Path $script:FakeSource 'install.ps1')
+
+        $result.ExitCode | Should -Be 1
+        $result.Output | Should -Match 'placeholder'
+        $script:InstallDir | Should -Not -Exist
     }
 }

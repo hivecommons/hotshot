@@ -91,6 +91,44 @@ powershell -ExecutionPolicy Bypass -File .\hotshot-capture.ps1
 Optionally append `-NoType` to save and copy without typing, or `-Dir C:\shots`
 to choose a destination folder.
 
+## Version and updates
+
+The script has no menu, so showing the version and updating are commands:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\hotshot-capture.ps1 -Version      # prints the installed version, e.g. "hotshot 0.3.1"
+powershell -ExecutionPolicy Bypass -File .\hotshot-capture.ps1 -CheckUpdate  # says whether a newer release is published
+powershell -ExecutionPolicy Bypass -File .\hotshot-capture.ps1 -Update       # updates to the newest release when one is newer
+```
+
+- `windows\install.ps1` records the release it installs, so `-Version` can
+  report it. A copy with no recorded version — a git checkout, or one
+  installed from a checkout that is not exactly at a release tag — prints
+  `hotshot dev`.
+- An install made from the `hotshot-X.Y.Z-x64.msi` package reports the
+  version Windows recorded for the package (the one under Settings > Apps).
+- `-CheckUpdate` looks only when you run it: one short anonymous HTTPS
+  request to this project's releases (ten seconds by default; override the
+  ceiling with the `HOTSHOT_UPDATE_TIMEOUT` environment variable), sending
+  nothing about you.
+- `-Update` does nothing when the installed copy is already current, and
+  never moves backwards: a development copy, or one ahead of the latest
+  release, is left alone.
+- The update matches how hotshot was installed, and never runs one over the
+  other (see [`runbooks/release-rollback.md`](../runbooks/release-rollback.md)):
+  an install made from the `hotshot-X.Y.Z-x64.msi` package downloads that
+  package from the new release, checks it against the SHA-256 published with
+  the release, and installs it the same per-user way — no administrator
+  rights — while an install made with `windows\install.ps1` replaces the
+  scripts in `%LOCALAPPDATA%\Hotshot` with the ones from the release.
+- The new scripts are checked before anything replaces the old ones — they
+  must parse, run, and report the release asked for — and the previous copy
+  is put back if that check of the installed copy fails. A package that does
+  not install leaves the previous version installed (Windows Installer rolls
+  a failed upgrade back).
+- Pressing the capture hotkey never contacts the network and never waits for
+  an update: the capture path makes no request at all.
+
 ## Parity notes
 
 - **Capture UI**: uses the native `ms-screenclip:` Snipping Tool overlay

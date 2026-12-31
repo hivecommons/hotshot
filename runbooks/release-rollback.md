@@ -23,7 +23,7 @@ If the MSI job finishes before `cut` runs, it creates the Release with generated
 A published GitHub Release, and a green run, do not prove that every channel has the version. The MSI build and the Homebrew tap bump run as separate jobs after the release is published, and the tap job passes without doing anything when neither the `HOMEBREW_TAP_DEPLOY_KEY` nor the `HOMEBREW_TAP_TOKEN` secret is set. Check both, with `vX.Y.Z` as the release tag:
 
 ```sh
-gh release view vX.Y.Z --repo hivecommons/hotshot --json assets --jq '.assets[].name'   # expect hotshot-X.Y.Z-x64.msi
+gh release view vX.Y.Z --repo hivecommons/hotshot --json assets --jq '.assets[].name'   # expect hotshot-X.Y.Z-x64.msi (+ hotshot-X.Y.Z-x64.msi.sha256 from the release that added it)
 gh api repos/hivecommons/homebrew-hive/contents/Formula/hotshot.rb -H 'Accept: application/vnd.github.raw' | grep 'url '   # expect vX.Y.Z
 ```
 

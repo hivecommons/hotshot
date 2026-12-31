@@ -1154,10 +1154,28 @@ function Update-HotshotInstalledCopy {
     }
     try {
         foreach ($f in $files) {
-            Copy-Item -LiteralPath $f.Source -Destination $f.Target -Force -ErrorAction Stop
+            # Replace atomically, never by writing over the live file: the
+            # new copy is staged as "<name>.new" beside the one it replaces
+            # and exchanged with it through [System.IO.File]::Replace (the
+            # Win32 ReplaceFile API), which swaps the two in one step — so
+            # a kill or power loss mid-copy can no longer leave a partial
+            # script at the install path, the installed file is not touched
+            # until the swap, and an interrupted swap leaves the previous
+            # version or the complete new one (#554). Move-Item -Force is
+            # deliberately not used: the FileSystemProvider implements it
+            # as delete-then-rename, and a kill in that gap leaves the
+            # install path with no file at all.
+            Copy-Item -LiteralPath $f.Source -Destination "$($f.Target).new" -Force -ErrorAction Stop
+            # The third argument is the backup ReplaceFile writes the
+            # replaced copy to; there is none (the module keeps its own
+            # backup above). [NullString]::Value passes that null — a bare
+            # $null binds to a .NET string parameter as "", which
+            # File.Replace rejects ("The value cannot be an empty string").
+            [System.IO.File]::Replace("$($f.Target).new", $f.Target, [NullString]::Value)
         }
     } catch {
         foreach ($f in $files) {
+            Remove-Item -LiteralPath "$($f.Target).new" -Force -ErrorAction SilentlyContinue
             Copy-Item -LiteralPath (Join-Path $backup (Split-Path -Leaf $f.Target)) -Destination $f.Target -Force -ErrorAction SilentlyContinue
         }
         & $WriteErr "hotshot: could not install the v$($latest.Version) scripts — the previous copy was put back"

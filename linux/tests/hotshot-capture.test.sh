@@ -2096,7 +2096,8 @@ net_stub "$WGETONLY/wget" "$WGETLOG" 4
 INSTALLFAIL="$TMP/installfail"
 INSTALLGARBAGE="$TMP/installgarbage"
 SEDFAIL="$TMP/sedfail"
-mkdir -p "$INSTALLFAIL" "$INSTALLGARBAGE" "$SEDFAIL"
+MVFAIL="$TMP/mvfail"
+mkdir -p "$INSTALLFAIL" "$INSTALLGARBAGE" "$SEDFAIL" "$MVFAIL"
 printf '#!/usr/bin/env bash\nexit 1\n' >"$INSTALLFAIL/install"
 chmod +x "$INSTALLFAIL/install"
 cat >"$INSTALLGARBAGE/install" <<'EOF'
@@ -2106,6 +2107,10 @@ for a in "$@"; do :; done
 printf 'this is not the new script\n' >"$a"
 EOF
 chmod +x "$INSTALLGARBAGE/install"
+# An mv stub that always fails, for the rename step of --update (the staged
+# file is written beside the installed one, then moved over it, #554).
+printf '#!/usr/bin/env bash\nexit 1\n' >"$MVFAIL/mv"
+chmod +x "$MVFAIL/mv"
 # A sed stub that fails only on the staging rewrite (its script argument
 # names the placeholder), so the parse pipeline before it still works.
 cat >"$SEDFAIL/sed" <<'STUBEOF'
@@ -2119,7 +2124,7 @@ exec /usr/bin/sed "$@"
 STUBEOF
 chmod +x "$SEDFAIL/sed"
 
-run_version_cmd() { # $1 = script, $2 = net mode (curl|wget|none|installfail|installgarbage)
+run_version_cmd() { # $1 = script, $2 = net mode (curl|wget|none|installfail|installgarbage|mvfail)
     local script="$1" mode="$2" path
     shift 2
     case "$mode" in
@@ -2129,6 +2134,7 @@ run_version_cmd() { # $1 = script, $2 = net mode (curl|wget|none|installfail|ins
         installfail) path="$INSTALLFAIL:$UPSTUBS:/usr/bin:/bin" ;;
         installgarbage) path="$INSTALLGARBAGE:$UPSTUBS:/usr/bin:/bin" ;;
         sedfail) path="$SEDFAIL:$UPSTUBS:/usr/bin:/bin" ;;
+        mvfail) path="$MVFAIL:$UPSTUBS:/usr/bin:/bin" ;;
     esac
     env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$HOME" HOTSHOT_LOG_FILE="$HOTSHOT_LOG_FILE" \
         PATH="$path" NET_FAIL="${NET_FAIL:-0}" \
@@ -2261,6 +2267,8 @@ grep -qF "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.3.2.tar.gz
 check "update (newer): downloads the release tarball over HTTPS" $?
 ok=1; [ "$(grep -c "https://" "$CURLLOG")" -eq 2 ] && ok=0
 check "update (newer): asks the endpoint then downloads once" "$ok"
+ok=1; [ -z "$(find "$INSTALLED" -name '.hotshot-capture.new.*' -print -quit)" ] && ok=0
+check "update (newer): no staging file left beside the installed copy" "$ok"
 
 # Already up to date: nothing happens.
 fresh_install 0.3.2
@@ -2364,7 +2372,7 @@ check "update (script does not run): installed copy untouched" $?
 out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" sedfail --update 2>&1)"
 rc=$?
 assert_eq "update (staging failed): exit 1" "1" "$rc"
-case "$out" in *"could not stage the v0.3.2 script"*) check "update (staging failed): message" 0 ;; *) check "update (staging failed): message" 1 ;; esac
+case "$out" in *"could not stage the v0.3.2 script in the temporary directory"*) check "update (staging failed): message" 0 ;; *) check "update (staging failed): message" 1 ;; esac
 cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
 check "update (staging failed): installed copy untouched" $?
 
@@ -2379,14 +2387,30 @@ assert_eq "update (wrong release): message names what it actually reported" \
 cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
 check "update (wrong release): installed copy untouched" $?
 
-# The install step fails: the old copy is still in place.
+# The staging of the new copy beside the installed one fails (e.g. no space
+# left for a second file): the old copy is still in place, untouched — the
+# replacement is a rename, so nothing writes over the installed file before
+# it (#554).
 make_release_tarball 0.3.2 "$CURL_TARBALL_FILE"
 out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" installfail --update 2>&1)"
 rc=$?
 assert_eq "update (install failed): exit 1" "1" "$rc"
-case "$out" in *"could not install the v0.3.2 script"*) check "update (install failed): message" 0 ;; *) check "update (install failed): message" 1 ;; esac
+case "$out" in *"could not stage the v0.3.2 script beside"*) check "update (install failed): message" 0 ;; *) check "update (install failed): message" 1 ;; esac
 cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
 check "update (install failed): installed copy untouched" $?
+ok=1; [ -z "$(find "$INSTALLED" -name '.hotshot-capture.new.*' -print -quit)" ] && ok=0
+check "update (install failed): no staging file left beside the installed copy" "$ok"
+
+# The rename over the installed copy fails: the old copy is still in place
+# and the staged file beside it is cleaned up (#554).
+out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" mvfail --update 2>&1)"
+rc=$?
+assert_eq "update (rename failed): exit 1" "1" "$rc"
+case "$out" in *"could not install the v0.3.2 script over"*) check "update (rename failed): message" 0 ;; *) check "update (rename failed): message" 1 ;; esac
+cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
+check "update (rename failed): installed copy untouched" $?
+ok=1; [ -z "$(find "$INSTALLED" -name '.hotshot-capture.new.*' -print -quit)" ] && ok=0
+check "update (rename failed): no staging file left beside the installed copy" "$ok"
 
 # The installed copy does not verify after the swap: the old copy is put
 # back.

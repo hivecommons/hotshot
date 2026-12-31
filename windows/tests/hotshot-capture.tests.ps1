@@ -1557,6 +1557,7 @@ Describe 'Invoke-HotshotUpdate (script install)' {
         "$($f.Out)" | Should -Match ([regex]::Escape("Updated: $($f.ScriptPath) (hotshot 0.3.1 -> 0.3.2)"))
         $f.Err.Count | Should -Be 0
         $f.MsiRuns.Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $f.InstallDir -Filter '*.new' -Force) | Should -BeNullOrEmpty
     }
 
     It 'replaces hotshot.ahk too when the install has one' {
@@ -1598,6 +1599,60 @@ Describe 'Invoke-HotshotUpdate (script install)' {
         "$($f.Err)" | Should -Match 'previous copy was put back'
         [System.IO.File]::ReadAllText($f.ScriptPath) | Should -Be $before
         [System.IO.File]::ReadAllText($f.ModulePath) | Should -Be $beforeModule
+    }
+
+    It 'puts the previous copy back when staging a script beside the installed one fails' {
+        $f = $script:Fixture
+        $before = [System.IO.File]::ReadAllText($f.ScriptPath)
+        $beforeModule = [System.IO.File]::ReadAllText($f.ModulePath)
+        # The staging copy of the rename-based replace (#554): the
+        # "<name>.new" destination beside the installed module is held
+        # open with no sharing, so the module's real Copy-Item onto it
+        # fails the way a full disk or a locked install folder would — no
+        # Copy-Item mock, which Pester 6 cannot pass through for the
+        # module's own staging copies (Get-HotshotStagedRelease's copy
+        # binds the mock's splatted parameters badly and dies as a
+        # ParameterBindingException on the wrong branch).
+        $locked = "$($f.ModulePath).new"
+        $lock = [System.IO.File]::Open($locked, [System.IO.FileMode]::Create,
+            [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        try {
+            $code = Invoke-FixtureUpdate
+        } finally {
+            $lock.Close()
+            Remove-Item -LiteralPath $locked -Force -ErrorAction SilentlyContinue
+        }
+        $code | Should -Be 1
+        "$($f.Err)" | Should -Match 'previous copy was put back'
+        [System.IO.File]::ReadAllText($f.ScriptPath) | Should -Be $before
+        [System.IO.File]::ReadAllText($f.ModulePath) | Should -Be $beforeModule
+        @(Get-ChildItem -LiteralPath $f.InstallDir -Filter '*.new' -Force) | Should -BeNullOrEmpty
+    }
+
+    It 'puts the previous copy back when the swap over an installed script fails' {
+        $f = $script:Fixture
+        $before = [System.IO.File]::ReadAllText($f.ScriptPath)
+        $beforeModule = [System.IO.File]::ReadAllText($f.ModulePath)
+        # The swap of the atomic replace (#554): the installed module is
+        # held open sharing reads and writes but not deletes, so the
+        # module's real backup Copy-Item (a read) and the catch's restore
+        # Copy-Item (a write) still succeed, but the
+        # [System.IO.File]::Replace swap cannot remove the held
+        # destination and fails the way a locked install folder would —
+        # no mock, which the .NET call could not take anyway now that
+        # Move-Item is gone.
+        $lock = [System.IO.File]::Open($f.ModulePath, [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read -bor [System.IO.FileShare]::Write)
+        try {
+            $code = Invoke-FixtureUpdate
+        } finally {
+            $lock.Close()
+        }
+        $code | Should -Be 1
+        "$($f.Err)" | Should -Match 'previous copy was put back'
+        [System.IO.File]::ReadAllText($f.ScriptPath) | Should -Be $before
+        [System.IO.File]::ReadAllText($f.ModulePath) | Should -Be $beforeModule
+        @(Get-ChildItem -LiteralPath $f.InstallDir -Filter '*.new' -Force) | Should -BeNullOrEmpty
     }
 
     It 'refuses before touching anything when the staged release does not verify' {

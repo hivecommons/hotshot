@@ -39,7 +39,12 @@ final class UpdateInstallerTests: XCTestCase {
     func testTheLogAndWorkFolderAreCreatedUnderTheLibrary() throws {
         // A `.manual` install is turned away by the updater itself, after
         // the wiring has run and before any command is run: enough to see
-        // the log and the work folder a real update would use.
+        // the log and the work folder a real update would use. The updater
+        // owns the work folder and removes it when an update ends without
+        // a copy put back — the manual refusal is such an end — so what it
+        // leaves under the library is the folder the work folder was made
+        // in, which nothing but the updater running with the injected
+        // library creates.
         XCTAssertThrowsError(try install(.manual(.copiedBinary))) { error in
             XCTAssertEqual(
                 (error as? UpdateFailure)?.message, "This copy of Hotshot cannot update itself.")
@@ -47,7 +52,7 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(stages, [.preparing])
         XCTAssertTrue(launched.isEmpty)
         XCTAssertTrue(files.fileExists(atPath: log.path))
-        XCTAssertTrue(files.fileExists(atPath: work.path))
+        XCTAssertTrue(files.fileExists(atPath: work.deletingLastPathComponent().path))
     }
 
     func testALogThatCannotBeCreatedNamesItInsteadOfTheUpdate() throws {

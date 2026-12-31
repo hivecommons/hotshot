@@ -10,7 +10,7 @@ import XCTest
 final class MenuBuilderTests: XCTestCase {
     private let prefs = MenuPrefs(
         autoFocus: true, autoReturn: false, notifications: true, autoWatch: false,
-        clipboardWatch: true)
+        clipboardWatch: true, checkForUpdates: false)
 
     private func menu() -> NSMenu {
         MenuModel.makeMenu(items: MenuModel.items(prefs: prefs, screenshotDir: "~/Desktop"))
@@ -86,6 +86,7 @@ final class MenuBuilderTests: XCTestCase {
         XCTAssertEqual(state(.toggleNotifications), .on)
         XCTAssertEqual(state(.toggleAutoWatch), .off)
         XCTAssertEqual(state(.toggleClipboardWatch), .on)
+        XCTAssertEqual(state(.toggleUpdateCheck), .off)
     }
 
     func testQuitSelectorIsHandledByNSApplication() {

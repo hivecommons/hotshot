@@ -39,7 +39,7 @@ gh api repos/hivecommons/homebrew-hive/contents/Formula/hotshot.rb -H 'Accept: a
 
 ## When an update from the macOS menu went wrong
 
-The menu's update keeps the old copy until the new one has started and reported its version, and puts it back otherwise, so a failed update normally leaves the user on the version they had. Everything the update ran is in `~/Library/Logs/Hotshot/update.log`. The log can contain local paths; review it before attaching it anywhere.
+The menu's update keeps the old copy until the new one has started and reported its version, and puts it back otherwise, so a failed update normally leaves the user on the version they had. For a `Hotshot.app` install it first tries the release's ready-made app download (`hotshot-X.Y.Z-macos.zip`), checked against the SHA-256 checksum published beside it and, once releases carry one, its code signature; when the release has none, or the download does not check out, it builds the tagged source instead — a `downloading` step followed by a build in the update log is that fallback, not a fault. Everything the update ran is in `~/Library/Logs/Hotshot/update.log`. The log can contain local paths; review it before attaching it anywhere.
 
 | Event | Meaning | Action |
 |---|---|---|

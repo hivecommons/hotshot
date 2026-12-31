@@ -82,6 +82,7 @@ public final class Updater {
     private let launch: (LaunchTarget, [String: String]) throws -> LaunchedCopy
     private let sleep: (TimeInterval) -> Void
     private let progress: (UpdateStage) -> Void
+    private let hasDeveloperTools: () -> Bool
     private let files = FileManager.default
 
     /// `workDirectory` belongs to the updater: it is emptied before and after
@@ -91,13 +92,15 @@ public final class Updater {
         run: @escaping (Command) throws -> CommandResult,
         launch: @escaping (LaunchTarget, [String: String]) throws -> LaunchedCopy,
         sleep: @escaping (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
-        progress: @escaping (UpdateStage) -> Void
+        progress: @escaping (UpdateStage) -> Void,
+        hasDeveloperTools: @escaping () -> Bool = developerToolsInstalled
     ) {
         self.workDirectory = workDirectory
         self.run = run
         self.launch = launch
         self.sleep = sleep
         self.progress = progress
+        self.hasDeveloperTools = hasDeveloperTools
     }
 
     private var receipt: URL { workDirectory.appendingPathComponent("receipt") }
@@ -216,7 +219,99 @@ public final class Updater {
         "GIT_TERMINAL_PROMPT": "0",
     ]
 
+    /// Where a release publishes its ready-made app (issue #544):
+    /// `hotshot-X.Y.Z-macos.zip`, built by the release workflow. Releases
+    /// cut before the app download carry none, which is why a download
+    /// that does not work falls back to building from source.
+    public static func appZipURL(for release: ReleaseVersion) -> URL {
+        URL(string: "https://github.com/hivecommons/hotshot/releases/download/\(release.tag)/hotshot-\(release)-macos.zip")!
+    }
+
     private func updateApp(at app: URL, to release: ReleaseVersion) throws {
+        // The ready-made app first (issue #544): a checksum-verified
+        // download instead of minutes of compiling. Any problem with it —
+        // the release carries no zip, the checksum does not match, the app
+        // is not the release asked for — falls through to building the
+        // tagged source, which is only slower (and needs the developer
+        // tools, checked below before anything is run).
+        if let downloaded = downloadApp(release) {
+            progress(.checking)
+            try installApp(downloaded, at: app, to: release)
+            return
+        }
+        // Building the source is the only step that needs Apple's command
+        // line developer tools, and running `git` on a Mac without them
+        // makes macOS pop its install dialog, so the user is told what to
+        // do before anything is run.
+        guard hasDeveloperTools() else {
+            throw UpdateFailure(
+                stage: .downloading,
+                message: "\(release.tag) has no ready-made app Hotshot can use, so it has to be built "
+                    + "on this Mac, and that needs Apple's command line developer tools. To install "
+                    + "them, open Terminal and run:\n\nxcode-select --install\n\n"
+                    + "Then choose the update again.")
+        }
+        try updateAppFromSource(at: app, to: release)
+    }
+
+    /// Download the release's ready-made `Hotshot.app` and check it the
+    /// way the README tells a user to check the download by hand: the
+    /// SHA-256 checksum published beside the zip, and the code signature
+    /// once releases carry one (issue #544). Returns the extracted app, or
+    /// nil when the release has no usable download; nothing is replaced
+    /// either way.
+    private func downloadApp(_ release: ReleaseVersion) -> URL? {
+        let zip = workDirectory.appendingPathComponent("hotshot-\(release)-macos.zip")
+        let checksum = zip.appendingPathExtension("sha256")
+        let extracted = workDirectory.appendingPathComponent("download")
+        let app = extracted.appendingPathComponent("Hotshot.app")
+        progress(.downloading)
+        // -f: a release without the asset fails with the 404 instead of
+        // writing an error page to the file.
+        guard let fetched = try? run(
+            Command(
+                "/usr/bin/curl",
+                ["-fsSL", "--retry", "3", "-o", zip.path, Self.appZipURL(for: release).absoluteString])
+        ), fetched.status == 0,
+            let pinned = try? run(
+                Command(
+                    "/usr/bin/curl",
+                    [
+                        "-fsSL", "--retry", "3", "-o", checksum.path,
+                        Self.appZipURL(for: release).absoluteString + ".sha256",
+                    ])
+            ), pinned.status == 0
+        else { return nil }
+        // The checksum file is what the release pins the zip with — the
+        // same `shasum` output scripts/release-macos.sh publishes
+        // ("<digest>  hotshot-X.Y.Z-macos.zip"). The downloaded zip is
+        // digested before the pin is read, the way the README tells a
+        // user to check the download by hand, so a release that published
+        // no checksum still has its download digested before the source
+        // fallback takes over.
+        guard let computed = try? run(Command("/usr/bin/shasum", ["-a", "256", zip.path])),
+            computed.status == 0,
+            let published = try? String(contentsOf: checksum, encoding: .utf8),
+            let expected = published.split(whereSeparator: \.isWhitespace).first,
+            computed.output.split(separator: " ").first == expected
+        else { return nil }
+        // ditto, not unzip: it keeps permissions and the bundle structure.
+        guard let unzipped = try? run(Command("/usr/bin/ditto", ["-x", "-k", zip.path, extracted.path])),
+            unzipped.status == 0
+        else { return nil }
+        // A signature, once a release carries one, must verify. An
+        // unsigned app (every release until the project has a signing
+        // identity) is accepted: its checksum pinned the bytes.
+        if let signed = try? run(Command("/usr/bin/codesign", ["-dv", app.path])), signed.status == 0 {
+            guard let verified = try? run(Command("/usr/bin/codesign", ["--verify", "--strict", app.path])),
+                verified.status == 0
+            else { return nil }
+        }
+        guard Self.isHotshot(app, release: release) else { return nil }
+        return app
+    }
+
+    private func updateAppFromSource(at app: URL, to release: ReleaseVersion) throws {
         let source = workDirectory.appendingPathComponent("source")
         progress(.downloading)
         try require(
@@ -246,7 +341,13 @@ public final class Updater {
         guard Self.isHotshot(built, release: release) else {
             throw UpdateFailure(stage: .checking, message: "The new app is not Hotshot \(release.tag).")
         }
+        try installApp(built, at: app, to: release)
+    }
 
+    /// Replace `app` with the freshly built or downloaded `built` and start
+    /// it, keeping the previous copy until the new one has started and
+    /// putting it back otherwise. Shared by both app-update paths.
+    private func installApp(_ built: URL, at app: URL, to release: ReleaseVersion) throws {
         let notReplaced = UpdateFailure(
             stage: .restarting, message: "Hotshot could not replace \(app.path).")
         do {

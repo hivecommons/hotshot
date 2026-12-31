@@ -210,9 +210,10 @@ public final class UpdateController {
             what = "Homebrew will download Hotshot \(release.tag) and build it on this Mac, and then Hotshot "
                 + "restarts. This can take a few minutes. You can keep working."
         } else {
-            what = "Hotshot will download the source code of "
-                + "\(release.tag) from its GitHub page, build it on this Mac, replace the app and restart. "
-                + "This can take a few minutes. You can keep working.\n\n"
+            what = "Hotshot will download the ready-made app for \(release.tag) from its GitHub page, check "
+                + "its checksum, replace the app and restart. When the release carries no ready-made app, "
+                + "Hotshot downloads its source code and builds it on this Mac instead, which can take a "
+                + "few minutes. You can keep working.\n\n"
                 + "Afterwards macOS may treat Hotshot as a new app. If screenshots stop reaching your "
                 + "terminal, open System Settings > Privacy & Security > Accessibility, remove Hotshot "
                 + "from the list and add it again."

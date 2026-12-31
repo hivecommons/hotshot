@@ -73,7 +73,8 @@ final class UpdateControllerTests: XCTestCase {
             XCTAssertEqual(log, [])
             XCTAssertEqual(controller.status, .available(release))
         }
-        XCTAssertTrue(prompts[0].text.contains("build it on this Mac"))
+        XCTAssertTrue(prompts[0].text.contains("ready-made app"))
+        XCTAssertTrue(prompts[0].text.contains("check its checksum"))
         XCTAssertTrue(prompts[0].text.contains("Accessibility"))
         XCTAssertTrue(prompts[1].text.contains("Homebrew"))
     }

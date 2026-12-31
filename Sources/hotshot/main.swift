@@ -359,14 +359,16 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
+    /// The update's wiring (the log, the work folder, the updater) lives in
+    /// `UpdateInstaller` (HotshotApp) so the test bundle covers it; the
+    /// delegate only supplies the library and the launches.
     func install(
         _ release: ReleaseVersion, method: InstallMethod, progress: @escaping (UpdateStage) -> Void
     ) throws {
-        let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
-        let runner = try CommandRunner(logURL: library.appendingPathComponent("Logs/Hotshot/update.log"))
-        try Updater(
-            workDirectory: library.appendingPathComponent("Application Support/Hotshot/update"),
-            run: runner.run,
+        try UpdateInstaller.install(
+            release,
+            method: method,
+            library: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library"),
             launch: { [unowned self] target, environment in
                 switch target {
                 case .app(let url): return try self.launchApp(url, environment: environment)
@@ -374,7 +376,7 @@ class HotshotAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             },
             progress: progress
-        ).update(to: release, method: method)
+        )
     }
 
     /// Start a second copy of the app through macOS, the way Finder does, so

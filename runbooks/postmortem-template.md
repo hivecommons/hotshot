@@ -16,7 +16,7 @@ One or two sentences: what broke, on which platform (macOS, Linux, Windows), and
 
 ## Timeline
 
-hotshot has no auto-updater, so a bad change only reaches a machine when its user pulls and rebuilds. Record times for:
+hotshot never updates a machine by itself: the macOS menu offers an update only after its daily check, and on Linux `hotshot-capture --update` runs only when the user runs it. A bad change therefore only reaches a machine when its user pulls and rebuilds, or accepts one of those updates. Record times for:
 
 | When (UTC) | Event |
 |---|---|

@@ -78,8 +78,29 @@ if [ "$rc" -ne 0 ]; then check "--prefix without argument: non-zero exit" 0; els
 # ==============================================================================
 # install to prefix
 # ==============================================================================
+# install.sh records the checkout's release into the installed copy (#542),
+# so the byte-identity check below runs against a git-stubbed installer:
+# the suite's own PATH (/usr/bin:/bin) holds a real git whose describe
+# output depends on where the checkout is.
+GITSTUBS="$TMP/gitstubs"
+mkdir -p "$GITSTUBS"
+git_stub() { # $1 = what `git describe --tags --exact-match` prints ("-" = fail)
+    if [ "$1" = "-" ]; then
+        printf '#!/usr/bin/env bash\nexit 1\n' >"$GITSTUBS/git"
+    else
+        printf '#!/usr/bin/env bash\necho "%s"\n' "$1" >"$GITSTUBS/git"
+    fi
+    chmod +x "$GITSTUBS/git"
+}
+run_installer_git() { # $1 = describe output; rest passed to the installer
+    local describe="$1"
+    shift
+    git_stub "$describe"
+    env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$FAKEHOME" PATH="$GITSTUBS:$BASEPATH" bash "$INSTALLER" "$@"
+}
+
 PREFIX="$TMP/custom bin"
-out="$(run_installer --prefix "$PREFIX" 2>&1)"
+out="$(run_installer_git - --prefix "$PREFIX" 2>&1)"
 rc=$?
 assert_eq "install: exit 0" "0" "$rc"
 if [ -x "$PREFIX/hotshot-capture" ]; then check "install: hotshot-capture installed executable at --prefix" 0; else check "install: hotshot-capture installed executable at --prefix" 1; fi
@@ -147,7 +168,7 @@ esac
 # so run against a minimal PATH holding only the tools the installer needs.
 MINBIN="$TMP/minbin"
 mkdir -p "$MINBIN"
-for t in bash dirname mkdir install awk cat cmp grep; do
+for t in bash dirname mkdir install awk cat cmp grep sed mktemp rm; do
     ln -sf "$(command -v "$t")" "$MINBIN/$t"
 done
 out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$FAKEHOME" PATH="$MINBIN" bash "$INSTALLER" --prefix "$PREFIX" 2>&1)"
@@ -417,6 +438,69 @@ rc=$?
 assert_eq "uninstall gnome (last): exit 0" "0" "$rc"
 grep -qF "set org.gnome.settings-daemon.plugins.media-keys custom-keybindings ['$CUSTOM0']" "$GSLOG"
 check "uninstall gnome (last): keeps the other keybinding" $?
+
+# ==============================================================================
+# version stamping (#542)
+# ==============================================================================
+# A checkout exactly at a release tag installs with that version recorded,
+# so the installed copy can answer `--version` and compare against
+# published releases.
+VP="$TMP/versioned"
+out="$(run_installer_git v0.3.2 --prefix "$VP" 2>&1)"
+rc=$?
+assert_eq "version (tagged checkout): exit 0" "0" "$rc"
+assert_contains "version (tagged checkout): install message names the version" "(version 0.3.2)" "$out"
+assert_eq "version (tagged checkout): installed copy answers --version" "hotshot 0.3.2" \
+    "$(bash "$VP/hotshot-capture" --version)"
+grep -q '^HOTSHOT_VERSION="0.3.2"$' "$VP/hotshot-capture"
+check "version (tagged checkout): placeholder line is stamped" $?
+# The recorded version comes from the tag, not the directory name: a v-less
+# tag records the same version.
+out="$(run_installer_git 0.4.0 --prefix "$VP" 2>&1)"
+assert_eq "version (tag without v): records the bare version" "hotshot 0.4.0" \
+    "$(bash "$VP/hotshot-capture" --version)"
+
+# A checkout not exactly at a release tag installs as "dev".
+VP2="$TMP/untagged"
+out="$(run_installer_git - --prefix "$VP2" 2>&1)"
+assert_contains "version (untagged checkout): installs as dev" "(version dev)" "$out"
+assert_eq "version (untagged checkout): --version prints dev" "hotshot dev" \
+    "$(bash "$VP2/hotshot-capture" --version)"
+
+# A tag that is not a plain dotted release (prerelease suffix) is not a
+# version the update commands can compare, so it installs as dev too.
+out="$(run_installer_git v0.4.0-beta.1 --prefix "$VP2" 2>&1)"
+assert_contains "version (non-release tag): installs as dev" "(version dev)" "$out"
+assert_eq "version (non-release tag): --version prints dev" "hotshot dev" \
+    "$(bash "$VP2/hotshot-capture" --version)"
+
+# No git at all -> dev, and (the stamp rewrite being a no-op on the dev
+# placeholder) the installed file is byte-identical to the source.
+NOGIT="$TMP/nogit-tools"
+mkdir -p "$NOGIT"
+for t in bash dirname mkdir install awk cat cmp grep sed mktemp rm; do
+    ln -sf "$(command -v "$t")" "$NOGIT/$t"
+done
+VP3="$TMP/nogit-version"
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$FAKEHOME" PATH="$NOGIT" bash "$INSTALLER" --prefix "$VP3" 2>&1)"
+rc=$?
+assert_eq "version (no git): exit 0" "0" "$rc"
+assert_contains "version (no git): installs as dev" "(version dev)" "$out"
+cmp -s "$VP3/hotshot-capture" "$(dirname "$INSTALLER")/hotshot-capture.sh"
+check "version (no git): dev install matches the source byte for byte" $?
+
+# A source script whose placeholder was already stamped (installed from an
+# installed copy) is refused rather than silently installing a stale stamp.
+BROKEN="$TMP/no-placeholder"
+mkdir -p "$BROKEN"
+sed 's/^HOTSHOT_VERSION="dev"$/HOTSHOT_VERSION="0.1.0"/' "$(dirname "$INSTALLER")/hotshot-capture.sh" \
+    >"$BROKEN/hotshot-capture.sh"
+cp "$INSTALLER" "$BROKEN/install.sh"
+out="$(env -i BASH_ENV="${HOTSHOT_COVERAGE_RC:-}" HOME="$FAKEHOME" PATH="$BASEPATH" bash "$BROKEN/install.sh" --prefix "$TMP/np" 2>&1)"
+rc=$?
+assert_eq "version (no placeholder): exit 1" "1" "$rc"
+assert_contains "version (no placeholder): message names the missing placeholder" 'no HOTSHOT_VERSION="dev" placeholder' "$out"
+if [ ! -e "$TMP/np/hotshot-capture" ]; then check "version (no placeholder): nothing installed" 0; else check "version (no placeholder): nothing installed" 1; fi
 
 # ==============================================================================
 echo

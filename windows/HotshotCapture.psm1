@@ -1154,10 +1154,18 @@ function Update-HotshotInstalledCopy {
     }
     try {
         foreach ($f in $files) {
-            Copy-Item -LiteralPath $f.Source -Destination $f.Target -Force -ErrorAction Stop
+            # Replace by rename, never by writing over the live file: the
+            # new copy is staged as "<name>.new" beside the one it replaces
+            # and moved over it, and a move within one folder cannot be
+            # interrupted halfway — so a kill or power loss mid-copy can no
+            # longer leave a partial script at the install path, and the
+            # installed file is not touched until the move (#554).
+            Copy-Item -LiteralPath $f.Source -Destination "$($f.Target).new" -Force -ErrorAction Stop
+            Move-Item -LiteralPath "$($f.Target).new" -Destination $f.Target -Force -ErrorAction Stop
         }
     } catch {
         foreach ($f in $files) {
+            Remove-Item -LiteralPath "$($f.Target).new" -Force -ErrorAction SilentlyContinue
             Copy-Item -LiteralPath (Join-Path $backup (Split-Path -Leaf $f.Target)) -Destination $f.Target -Force -ErrorAction SilentlyContinue
         }
         & $WriteErr "hotshot: could not install the v$($latest.Version) scripts — the previous copy was put back"

@@ -277,7 +277,7 @@ cmd_check_update() {
 # only, the installed path (and so the --prefix install.sh used) is kept,
 # and no sudo is ever run: the script only ever writes the file it is.
 cmd_update() {
-    local self latest tgz new staged got backup
+    local self latest tgz new staged got backup beside
     if [ "$HOTSHOT_VERSION" = "dev" ]; then
         echo "hotshot dev (development copy) — not updating; install a release with linux/install.sh"
         return 0
@@ -325,8 +325,23 @@ cmd_update() {
     # is put back if the check of the installed copy fails.
     backup="$UPDATE_TMP/hotshot-capture.old"
     cp "$self" "$backup" || update_fail "could not back up $self"
-    if ! install -m 755 "$staged" "$self"; then
-        update_fail "could not install the v$latest script over $self"
+    # Replace by rename, never by writing over the installed file: the new
+    # bytes go to a temporary name in the same directory as $self, and mv —
+    # a rename within one directory, which the filesystem applies atomically
+    # — puts them in place. A kill, power loss or full disk during the
+    # replacement therefore leaves either the previous script or the
+    # complete new one at the install path, never a partial script; the
+    # installed file itself is not touched until the rename, so a failed
+    # install needs no restore (#554). The temporary name is removed again
+    # on every failure path.
+    beside="$(dirname "$self")/.hotshot-capture.new.$$"
+    if ! install -m 755 "$staged" "$beside"; then
+        rm -f "$beside"
+        update_fail "could not stage the v$latest script beside $self — the previous copy is still in place"
+    fi
+    if ! mv -f "$beside" "$self"; then
+        rm -f "$beside"
+        update_fail "could not install the v$latest script over $self — the previous copy is still in place"
     fi
     if ! got="$(bash "$self" --version)" || [ "$got" != "hotshot $latest" ]; then
         cp "$backup" "$self"

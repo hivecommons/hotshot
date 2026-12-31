@@ -123,9 +123,12 @@ powershell -ExecutionPolicy Bypass -File .\hotshot-capture.ps1 -Update       # u
   scripts in `%LOCALAPPDATA%\Hotshot` with the ones from the release.
 - The new scripts are checked before anything replaces the old ones — they
   must parse, run, and report the release asked for — and the previous copy
-  is put back if that check of the installed copy fails. A package that does
-  not install leaves the previous version installed (Windows Installer rolls
-  a failed upgrade back).
+  is put back if that check of the installed copy fails. Each script is
+  replaced by a rename within the install folder (staged as a `<name>.new`
+  file beside the installed copy, then moved over it), so a killed or
+  interrupted update cannot leave a partial script at the install path. A
+  package that does not install leaves the previous version installed
+  (Windows Installer rolls a failed upgrade back).
 - Pressing the capture hotkey never contacts the network and never waits for
   an update: the capture path makes no request at all.
 

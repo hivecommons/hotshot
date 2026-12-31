@@ -1557,6 +1557,7 @@ Describe 'Invoke-HotshotUpdate (script install)' {
         "$($f.Out)" | Should -Match ([regex]::Escape("Updated: $($f.ScriptPath) (hotshot 0.3.1 -> 0.3.2)"))
         $f.Err.Count | Should -Be 0
         $f.MsiRuns.Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $f.InstallDir -Filter '*.new' -Force) | Should -BeNullOrEmpty
     }
 
     It 'replaces hotshot.ahk too when the install has one' {
@@ -1598,6 +1599,39 @@ Describe 'Invoke-HotshotUpdate (script install)' {
         "$($f.Err)" | Should -Match 'previous copy was put back'
         [System.IO.File]::ReadAllText($f.ScriptPath) | Should -Be $before
         [System.IO.File]::ReadAllText($f.ModulePath) | Should -Be $beforeModule
+    }
+
+    It 'puts the previous copy back when staging a script beside the installed one fails' {
+        $f = $script:Fixture
+        $before = [System.IO.File]::ReadAllText($f.ScriptPath)
+        $beforeModule = [System.IO.File]::ReadAllText($f.ModulePath)
+        # The staging copy of the rename-based replace (#554): a Copy-Item
+        # whose destination is the "<name>.new" file beside the installed
+        # one (backup copies land elsewhere and stay real).
+        Mock Copy-Item -ModuleName HotshotCapture -ParameterFilter { $Destination -like '*.new' } {
+            throw [System.IO.IOException]::new('disk full')
+        }
+        $code = Invoke-FixtureUpdate
+        $code | Should -Be 1
+        "$($f.Err)" | Should -Match 'previous copy was put back'
+        [System.IO.File]::ReadAllText($f.ScriptPath) | Should -Be $before
+        [System.IO.File]::ReadAllText($f.ModulePath) | Should -Be $beforeModule
+        @(Get-ChildItem -LiteralPath $f.InstallDir -Filter '*.new' -Force) | Should -BeNullOrEmpty
+    }
+
+    It 'puts the previous copy back when the rename over an installed script fails' {
+        $f = $script:Fixture
+        $before = [System.IO.File]::ReadAllText($f.ScriptPath)
+        $beforeModule = [System.IO.File]::ReadAllText($f.ModulePath)
+        Mock Move-Item -ModuleName HotshotCapture {
+            throw [System.IO.IOException]::new('locked')
+        }
+        $code = Invoke-FixtureUpdate
+        $code | Should -Be 1
+        "$($f.Err)" | Should -Match 'previous copy was put back'
+        [System.IO.File]::ReadAllText($f.ScriptPath) | Should -Be $before
+        [System.IO.File]::ReadAllText($f.ModulePath) | Should -Be $beforeModule
+        @(Get-ChildItem -LiteralPath $f.InstallDir -Filter '*.new' -Force) | Should -BeNullOrEmpty
     }
 
     It 'refuses before touching anything when the staged release does not verify' {

@@ -2372,7 +2372,7 @@ check "update (script does not run): installed copy untouched" $?
 out="$(run_version_cmd "$INSTALLED/hotshot-capture.sh" sedfail --update 2>&1)"
 rc=$?
 assert_eq "update (staging failed): exit 1" "1" "$rc"
-case "$out" in *"could not stage the v0.3.2 script"*) check "update (staging failed): message" 0 ;; *) check "update (staging failed): message" 1 ;; esac
+case "$out" in *"could not stage the v0.3.2 script in the temporary directory"*) check "update (staging failed): message" 0 ;; *) check "update (staging failed): message" 1 ;; esac
 cmp -s "$TMP/expected-0.3.1" "$INSTALLED/hotshot-capture.sh"
 check "update (staging failed): installed copy untouched" $?
 

@@ -317,7 +317,7 @@ cmd_update() {
     # the release that was asked for.
     staged="$UPDATE_TMP/hotshot-capture.new"
     sed "s/^HOTSHOT_VERSION=\"dev\"\$/HOTSHOT_VERSION=\"$latest\"/" "$new" >"$staged" ||
-        update_fail "could not stage the v$latest script"
+        update_fail "could not stage the v$latest script in the temporary directory"
     bash -n "$staged" || update_fail "the downloaded v$latest script does not parse"
     got="$(bash "$staged" --version)" || update_fail "the downloaded v$latest script does not run"
     [ "$got" = "hotshot $latest" ] || update_fail "the downloaded script is not v$latest (it reported '$got')"

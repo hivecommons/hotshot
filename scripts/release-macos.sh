@@ -99,7 +99,10 @@ if [ -n "$SIGN_P12" ] || [ -n "$SIGN_PASSWORD" ] || [ -n "$SIGN_IDENTITY" ]; the
         echo "FAIL: signing needs HOTSHOT_MACOS_SIGNING_P12, HOTSHOT_MACOS_SIGNING_PASSWORD and HOTSHOT_MACOS_SIGNING_IDENTITY together; set all three or none" >&2
         exit 1
     fi
-    printf '%s' "$SIGN_P12" | base64 --decode >"$WORK/sign.p12"
+    # openssl, not `base64 --decode`: the macOS runner's BSD base64 supports
+    # no GNU long option, and a failed decode aborts under set -e before the
+    # zip is built or uploaded. openssl's -d is the same on macOS and Linux.
+    printf '%s' "$SIGN_P12" | openssl base64 -d >"$WORK/sign.p12"
     KEYCHAIN="$WORK/sign.keychain-db"
     security create-keychain -p hotshot "$KEYCHAIN"
     security import "$WORK/sign.p12" -k "$KEYCHAIN" -P "$SIGN_PASSWORD" -T /usr/bin/codesign
@@ -130,7 +133,7 @@ if [ -n "$NOTARY_KEY" ] || [ -n "$NOTARY_KEY_ID" ] || [ -n "$NOTARY_ISSUER" ]; t
         echo "FAIL: notarization needs HOTSHOT_NOTARY_KEY, HOTSHOT_NOTARY_KEY_ID and HOTSHOT_NOTARY_ISSUER together; set all three or none" >&2
         exit 1
     fi
-    printf '%s' "$NOTARY_KEY" | base64 --decode >"$WORK/notary.p8"
+    printf '%s' "$NOTARY_KEY" | openssl base64 -d >"$WORK/notary.p8"
     xcrun notarytool submit "hotshot-$VERSION-macos.zip" \
         --key "$WORK/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait
     xcrun notarytool staple "$APP"

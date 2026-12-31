@@ -8,7 +8,9 @@
 # stamped version), ditto (writes the zip), lipo (claims both
 # architectures), shasum (real digest of the stub zip), security, codesign,
 # xcrun and gh (record their arguments; gh simulates "release exists" and
-# serves a per-release body from files the tests touch).
+# serves a per-release body from files the tests touch), and base64 (fails if
+# called — the script must decode secrets with openssl, whose flags match on
+# macOS and Linux, not the platform base64 whose long options differ).
 #
 # Usage: bash scripts/tests/release-macos.test.sh
 set -u
@@ -157,6 +159,18 @@ cat >"$STUBS/xcrun" <<EOF
 #!/usr/bin/env bash
 echo "xcrun \$*" >>"$LOG"
 exit 0
+EOF
+
+# base64 stub: fails if called. The macOS runner's BSD base64 supports none
+# of GNU's long options, so release-macos.sh must decode the signing and
+# notary secrets with `openssl base64 -d`, whose flags match on both
+# platforms. A call that reaches this stub is a regression the Linux suite
+# would otherwise not catch, because GNU base64 accepts --decode.
+cat >"$STUBS/base64" <<EOF
+#!/usr/bin/env bash
+echo "base64 \$*" >>"$LOG"
+echo "base64: release-macos.sh must decode with openssl base64 -d, not the platform base64 (BSD base64 has no --decode)" >&2
+exit 1
 EOF
 
 # gh stub: records arguments plus the contents of any --notes-file.

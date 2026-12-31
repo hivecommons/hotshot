@@ -1629,14 +1629,25 @@ Describe 'Invoke-HotshotUpdate (script install)' {
         @(Get-ChildItem -LiteralPath $f.InstallDir -Filter '*.new' -Force) | Should -BeNullOrEmpty
     }
 
-    It 'puts the previous copy back when the rename over an installed script fails' {
+    It 'puts the previous copy back when the swap over an installed script fails' {
         $f = $script:Fixture
         $before = [System.IO.File]::ReadAllText($f.ScriptPath)
         $beforeModule = [System.IO.File]::ReadAllText($f.ModulePath)
-        Mock Move-Item -ModuleName HotshotCapture {
-            throw [System.IO.IOException]::new('locked')
+        # The swap of the atomic replace (#554): the installed module is
+        # held open sharing reads and writes but not deletes, so the
+        # module's real backup Copy-Item (a read) and the catch's restore
+        # Copy-Item (a write) still succeed, but the
+        # [System.IO.File]::Replace swap cannot remove the held
+        # destination and fails the way a locked install folder would —
+        # no mock, which the .NET call could not take anyway now that
+        # Move-Item is gone.
+        $lock = [System.IO.File]::Open($f.ModulePath, [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read -bor [System.IO.FileShare]::Write)
+        try {
+            $code = Invoke-FixtureUpdate
+        } finally {
+            $lock.Close()
         }
-        $code = Invoke-FixtureUpdate
         $code | Should -Be 1
         "$($f.Err)" | Should -Match 'previous copy was put back'
         [System.IO.File]::ReadAllText($f.ScriptPath) | Should -Be $before

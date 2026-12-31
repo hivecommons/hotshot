@@ -1154,14 +1154,19 @@ function Update-HotshotInstalledCopy {
     }
     try {
         foreach ($f in $files) {
-            # Replace by rename, never by writing over the live file: the
+            # Replace atomically, never by writing over the live file: the
             # new copy is staged as "<name>.new" beside the one it replaces
-            # and moved over it, and a move within one folder cannot be
-            # interrupted halfway — so a kill or power loss mid-copy can no
-            # longer leave a partial script at the install path, and the
-            # installed file is not touched until the move (#554).
+            # and exchanged with it through [System.IO.File]::Replace (the
+            # Win32 ReplaceFile API), which swaps the two in one step — so
+            # a kill or power loss mid-copy can no longer leave a partial
+            # script at the install path, the installed file is not touched
+            # until the swap, and an interrupted swap leaves the previous
+            # version or the complete new one (#554). Move-Item -Force is
+            # deliberately not used: the FileSystemProvider implements it
+            # as delete-then-rename, and a kill in that gap leaves the
+            # install path with no file at all.
             Copy-Item -LiteralPath $f.Source -Destination "$($f.Target).new" -Force -ErrorAction Stop
-            Move-Item -LiteralPath "$($f.Target).new" -Destination $f.Target -Force -ErrorAction Stop
+            [System.IO.File]::Replace("$($f.Target).new", $f.Target, $null)
         }
     } catch {
         foreach ($f in $files) {

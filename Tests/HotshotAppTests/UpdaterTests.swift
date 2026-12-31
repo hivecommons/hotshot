@@ -161,14 +161,16 @@ final class UpdaterTests: XCTestCase {
     // MARK: - App bundle from the published download (issue #544)
 
     /// `curl`, `shasum`, `ditto` and `codesign`, delivering a published app
-    /// that says `version`. `digest` overrides the published checksum, and
-    /// `zipVersion`/`identifier` the app inside the zip; the source
+    /// that says `version`. `digest` overrides the published checksum,
+    /// `zipVersion`/`identifier` the app inside the zip, and `dittoFails`
+    /// makes the checked zip fail to extract; the source
     /// fallback (`git`, `bundle.sh`) is answered too, so a download that
     /// does not check out can be seen to build instead.
     private func updateAppFromZip(
         version: String = "0.4.0", identifier: String = Updater.bundleIdentifier,
         zipVersion: String? = nil, digest: String? = nil, publishChecksum: Bool = true,
-        signed: Bool = false, validSignature: Bool = true, zipMissing: Bool = false
+        signed: Bool = false, validSignature: Bool = true, zipMissing: Bool = false,
+        dittoFails: Bool = false
     ) throws {
         try makeApp(at: app, version: "0.3.1")
         try update(.appBundle(path: app.path)) { [unowned self] command in
@@ -193,6 +195,7 @@ final class UpdaterTests: XCTestCase {
                 return CommandResult(status: 0, output: "gooddigest  \(command.arguments.last ?? "")\n")
             }
             if command.path == "/usr/bin/ditto" {
+                if dittoFails { return CommandResult(status: 1) }
                 try self.makeApp(
                     at: self.work.appendingPathComponent("download/Hotshot.app"),
                     version: zipVersion ?? version, identifier: identifier)
@@ -261,6 +264,22 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(commands.contains { $0.arguments.first == "clone" }, "built from source")
         XCTAssertFalse(commands.contains { $0.path == "/usr/bin/shasum" })
         XCTAssertEqual(stages, [.preparing, .downloading, .downloading, .building, .checking, .restarting])
+    }
+
+    /// A zip that downloads and matches its checksum but does not extract
+    /// (truncated or corrupt) falls back to the source build instead of
+    /// installing an app that was never unpacked (issue #557).
+    func testADownloadThatDoesNotExtractFallsBackToTheSource() throws {
+        try updateAppFromZip(dittoFails: true)
+        XCTAssertEqual(installedAppVersion(), "0.4.0", "built from source instead")
+        XCTAssertTrue(commands.contains { $0.path == "/usr/bin/shasum" }, "the checksum was checked first")
+        XCTAssertTrue(commands.contains { $0.path == "/usr/bin/ditto" }, "extraction was attempted")
+        XCTAssertFalse(
+            commands.contains { $0.path == "/usr/bin/codesign" }, "nothing extracted is inspected")
+        XCTAssertTrue(commands.contains { $0.arguments.first == "clone" }, "built from source")
+        XCTAssertEqual(stages, [.preparing, .downloading, .downloading, .building, .checking, .restarting])
+        XCTAssertEqual(launched, [.app(app)])
+        XCTAssertFalse(files.fileExists(atPath: work.path), "nothing is left behind")
     }
 
     /// Only the source build needs the developer tools, so a Mac without

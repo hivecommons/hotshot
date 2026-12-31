@@ -199,11 +199,16 @@ Describe 'install.ps1 version stamping (#543)' {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
     }
 
-    function New-FakeGit {
-        param([string]$Tag, [int]$ExitCode = 0)
-        $git = Join-Path $script:FakeSource 'git.cmd'
-        Set-Content -Path $git -Value "@echo $Tag`r`n@exit /b $ExitCode"
-        $env:PATH = "$script:FakeSource;$script:OrigPath"
+    BeforeAll {
+        # In BeforeAll, not loose in the Describe body: Pester runs
+        # Describe-body code at discovery time, so a function defined there
+        # is not defined when the It blocks run.
+        function New-FakeGit {
+            param([string]$Tag, [int]$ExitCode = 0)
+            $git = Join-Path $script:FakeSource 'git.cmd'
+            Set-Content -Path $git -Value "@echo $Tag`r`n@exit /b $ExitCode"
+            $env:PATH = "$script:FakeSource;$script:OrigPath"
+        }
     }
 
     It "records the checkout's exact release tag, without the leading v" {

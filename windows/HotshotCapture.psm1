@@ -1,6 +1,12 @@
-# Helper functions for hotshot-capture.ps1. Side-effecting collaborators
+﻿# Helper functions for hotshot-capture.ps1. Side-effecting collaborators
 # (clipboard, Win32, SendKeys, sleeps) are scriptblock parameters that default
 # to the real calls so tests can substitute them.
+#
+# This file is UTF-8 with a BOM, and must stay that way: Windows PowerShell
+# 5.1 (the host both launchers start the capture script with) reads a
+# BOM-less file as ANSI, where the em dash in the double-quoted update
+# messages becomes a smart quote that ends the string early and breaks the
+# module's parse. The winps test suite catches a lost BOM in CI.
 
 if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
     function Get-CimInstance {

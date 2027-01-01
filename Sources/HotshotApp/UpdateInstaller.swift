@@ -1,51 +1,58 @@
 import Foundation
 import HotshotCore
 
-/// The update's outermost wiring: the log every update's commands go to and
-/// the work folder it stages files in, both under the user's Library, and
-/// the `Updater` that runs the update. It lived in the app delegate
-/// (`Sources/hotshot/main.swift`), which the test bundle cannot link, so
-/// none of it was covered or measured by the coverage gate; it lives here
-/// for the same reason the watchers (#106) and the injection coordinator
-/// (#120) do. The delegate only supplies the library and the launches.
+/// The wiring `UpdateController.Effects.install` runs: where an update
+/// logs, where it works, and how each kind of new copy is started. Lives in
+/// HotshotApp — not the app delegate — so the test bundle covers it; the
+/// executable target cannot be linked into the bundle, so wiring left in
+/// `main.swift` is invisible to the coverage floor (issue #556). The
+/// delegate supplies only the AppKit-dependent app launch.
 public enum UpdateInstaller {
-    /// Where an update's commands are logged, under `library`.
-    public static func logURL(library: URL) -> URL {
-        library.appendingPathComponent("Logs/Hotshot/update.log")
+
+    /// How an update starts what it installed: an app bundle through
+    /// `launchApp`, the way Finder does, so the new copy gets its own
+    /// permissions; a bare binary as a child of this process, so macOS
+    /// keeps applying the permissions of the terminal hotshot was started
+    /// from.
+    public static func launcher(
+        launchApp: @escaping (URL, [String: String]) throws -> LaunchedCopy
+    ) -> (LaunchTarget, [String: String]) throws -> LaunchedCopy {
+        { target, environment in
+            switch target {
+            case .app(let url): return try launchApp(url, environment)
+            case .binary(let url): return try launchBinary(url, environment: environment)
+            }
+        }
     }
 
-    /// Where an update stages its files, under `library`.
-    public static func workDirectory(library: URL) -> URL {
-        library.appendingPathComponent("Application Support/Hotshot/update")
-    }
-
-    /// Update the running copy to `release` the way `method` says. Blocks
-    /// for minutes; call it off the main thread. Throws `UpdateFailure` —
-    /// including when the log cannot be written, so the user is told what
-    /// is actually wrong instead of the generic "could not start" message.
+    /// Install `release` over the copy installed by `method`, logging to
+    /// `<library>/Logs/Hotshot/update.log` and working in
+    /// `<library>/Application Support/Hotshot/update`. Blocks for minutes;
+    /// call it off the main thread. An update log that cannot be written
+    /// fails before anything is run, as an `UpdateFailure` that names the
+    /// log — not as a bare error the controller can only describe as
+    /// "Hotshot could not start the update" (issue #556).
     public static func install(
         _ release: ReleaseVersion,
         method: InstallMethod,
         library: URL,
-        launch: @escaping (LaunchTarget, [String: String]) throws -> LaunchedCopy,
+        launchApp: @escaping (URL, [String: String]) throws -> LaunchedCopy,
         progress: @escaping (UpdateStage) -> Void
     ) throws {
+        let logURL = library.appendingPathComponent("Logs/Hotshot/update.log")
         let runner: CommandRunner
         do {
-            runner = try CommandRunner(logURL: logURL(library: library))
+            runner = try CommandRunner(logURL: logURL)
         } catch {
-            // A broken permission on ~/Library/Logs or a full disk: only the
-            // logging is impossible, and the user must be told that, not
-            // that the update could not start.
             throw UpdateFailure(
                 stage: .preparing,
-                message: "Hotshot could not create its update log at \(logURL(library: library).path). "
-                    + "Check the folder's permissions or free up disk space, then choose the update again.")
+                message: "Hotshot could not write its update log at \(logURL.path). Check the "
+                    + "folder's permissions, or make room on the disk, and choose the update again.")
         }
         try Updater(
-            workDirectory: workDirectory(library: library),
+            workDirectory: library.appendingPathComponent("Application Support/Hotshot/update"),
             run: runner.run,
-            launch: launch,
+            launch: launcher(launchApp: launchApp),
             progress: progress
         ).update(to: release, method: method)
     }

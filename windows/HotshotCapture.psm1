@@ -571,11 +571,12 @@ function Set-HotshotTls12 {
         [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 }
 
-# Compare two dotted numeric versions field by field (#543): returns '<',
-# '=' or '>' rather than a boolean, which cannot carry all three states.
-# Missing trailing fields count as 0, so 0.3 equals 0.3.0. The callers pass
-# versions Test-HotshotReleaseVersion accepted; anything else would make the
-# [int] casts throw.
+# Compare two release versions (X.Y.Z, the shape Test-HotshotReleaseVersion
+# accepts) field by field (#543): returns '<', '=' or '>' rather than a
+# boolean, which cannot carry all three states. Three fields exactly, the
+# shape contract/version-fixtures.json pins for every port — the macOS
+# app's ReleaseVersion compares the same three. The callers pass versions
+# the guard accepted; anything else would make the [int] casts throw.
 function Compare-HotshotVersion {
     [CmdletBinding()]
     param(
@@ -585,8 +586,7 @@ function Compare-HotshotVersion {
 
     $a = @($Left -split '\.')
     $b = @($Right -split '\.')
-    $n = [Math]::Max($a.Count, $b.Count)
-    for ($i = 0; $i -lt $n; $i++) {
+    for ($i = 0; $i -lt 3; $i++) {
         $va = if ($i -lt $a.Count) { [int]$a[$i] } else { 0 }
         $vb = if ($i -lt $b.Count) { [int]$b[$i] } else { 0 }
         if ($va -lt $vb) { return '<' }
@@ -595,16 +595,18 @@ function Compare-HotshotVersion {
     return '='
 }
 
-# True when $Version is a plain dotted numeric version (X.Y.Z), the only
-# shape the version commands compare and stamp; 'dev', a leading 'v',
-# prerelease suffixes and anything else are not.
+# True when $Version is a plain three-field release version (X.Y.Z), the
+# only shape the version commands compare and stamp — the same contract
+# every port's updater enforces (contract/version-fixtures.json); 'dev', a
+# leading 'v', two-field and four-field numbers, prerelease suffixes and
+# anything else are not.
 function Test-HotshotReleaseVersion {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)] [AllowEmptyString()] [string]$Version
     )
 
-    return ($Version -cmatch '^\d+(\.\d+)*$')
+    return ($Version -cmatch '^\d+\.\d+\.\d+$')
 }
 
 # Detects an install made from the hotshot-X.Y.Z-x64.msi package. Windows
@@ -694,9 +696,15 @@ function Get-HotshotLatestRelease {
     if (-not $release -or -not "$($release.tag_name)") {
         throw 'the latest-release answer named no tag'
     }
-    $version = "$($release.tag_name)" -replace '^v', ''
+    # A tag names a release exactly when it is 'v' + X.Y.Z — the strict
+    # shape every port's updater accepts (contract/version-fixtures.json) —
+    # so a tag without the leading 'v' (or with odd casing) is refused here
+    # just as the macOS app's ReleaseVersion(tag:) refuses it.
+    $tag = "$($release.tag_name)"
+    $version = ''
+    if ($tag.StartsWith('v')) { $version = $tag.Substring(1) }
     if (-not (Test-HotshotReleaseVersion -Version $version)) {
-        throw "the latest-release tag '$($release.tag_name)' is not a plain release version"
+        throw "the latest-release tag '$tag' is not a plain release version"
     }
     $assets = @($release.assets)
     $msi = @($assets | Where-Object { "$($_.name)" -eq "hotshot-$version-x64.msi" })

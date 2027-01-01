@@ -123,10 +123,11 @@ $r.logText = if (Test-Path $env:HOTSHOT_LOG_FILE) { (Get-Content -Raw $env:HOTSH
 # under Windows PowerShell 5. Objects are flattened into strings so the
 # child/host comparison below stays an equality on scalars.
 $r.versionCmpOlder = Compare-HotshotVersion -Left '0.3.1' -Right '0.3.2'
-$r.versionCmpNumeric = Compare-HotshotVersion -Left '0.10' -Right '0.9'
-$r.versionCmpEqual = Compare-HotshotVersion -Left '0.3' -Right '0.3.0'
+$r.versionCmpNumeric = Compare-HotshotVersion -Left '0.10.0' -Right '0.9.0'
+$r.versionCmpEqual = Compare-HotshotVersion -Left '0.3.1' -Right '0.3.1'
 $r.releaseVersionOk = Test-HotshotReleaseVersion -Version '0.3.1'
 $r.releaseVersionNo = Test-HotshotReleaseVersion -Version 'v0.3.1'
+$r.releaseVersionTwoFields = Test-HotshotReleaseVersion -Version '1.2'
 $r.updateMessageDev = Get-HotshotUpdateMessage -Current 'dev' -Latest '0.3.2'
 $r.updateMessageNewer = Get-HotshotUpdateMessage -Current '0.3.1' -Latest '0.3.2'
 $r.versionStamp = Set-HotshotVersionStamp -Text "a`r`n`$script:HotshotVersion = 'dev'`r`nb" -Version '0.3.2'
@@ -366,6 +367,8 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got.releaseVersionOk | Should -BeTrue
             $script:Got.releaseVersionNo | Should -Be (Test-HotshotReleaseVersion -Version 'v0.3.1')
             $script:Got.releaseVersionNo | Should -BeFalse
+            $script:Got.releaseVersionTwoFields | Should -Be (Test-HotshotReleaseVersion -Version '1.2')
+            $script:Got.releaseVersionTwoFields | Should -BeFalse
             $script:Got.updateMessageDev | Should -Be (Get-HotshotUpdateMessage -Current 'dev' -Latest '0.3.2')
             $script:Got.updateMessageNewer | Should -Be (Get-HotshotUpdateMessage -Current '0.3.1' -Latest '0.3.2')
             $script:Got.versionStamp | Should -Be (Set-HotshotVersionStamp -Text "a`r`n`$script:HotshotVersion = 'dev'`r`nb" -Version '0.3.2')

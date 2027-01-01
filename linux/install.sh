@@ -56,7 +56,10 @@ describe_version() { # echoes X.Y.Z, or "dev"
     local tag=""
     tag="$(git -C "$SCRIPT_DIR" describe --tags --exact-match 2>/dev/null)" || tag=""
     tag="${tag#v}"
-    [[ "$tag" =~ ^[0-9]+(\.[0-9]+)*$ ]] || tag="dev"
+    # Exactly three dotted numbers — the release shape every port's updater
+    # compares (contract/version-fixtures.json); anything else installs as
+    # "dev", which --update refuses to touch.
+    [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || tag="dev"
     printf '%s' "$tag"
 }
 

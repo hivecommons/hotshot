@@ -14,6 +14,6 @@ See [CONTRIBUTING.md](https://github.com/hivecommons/hotshot/blob/main/CONTRIBUT
 
 - [ ] The checks for every platform this change touches pass locally (`swift test --enable-code-coverage`, `bash scripts/shell-coverage.sh`, ShellCheck, PSScriptAnalyzer, Pester)
 - [ ] New or changed lines are covered by tests (CI enforces per-module coverage floors for Swift, shell and PowerShell)
-- [ ] Changes to path injection or CLI detection keep macOS, Linux and Windows aligned with the README contract
+- [ ] Changes to path injection, CLI detection or the self-update release-version rules keep macOS, Linux and Windows aligned with the README contract and the `contract/` fixtures
 - [ ] A renamed or new diagnostic event is reflected in `runbooks/` in this PR
 - [ ] Commits are signed off (`git commit -s`)

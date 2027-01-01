@@ -19,13 +19,21 @@ the macOS app, Linux script, and Windows helper.
 
 - The macOS menu shows the running version and offers an update when a newer
   release is out (#541).
+- Linux and Windows installs can report their version, check for a newer
+  release, and update in place with `hotshot-capture --version` /
+  `--check-update` / `--update` on Linux and `hotshot-capture.ps1 -Version` /
+  `-CheckUpdate` / `-Update` on Windows (#542, #543).
+- Each release publishes a ready-made universal `Hotshot.app` for Apple silicon
+  and Intel Macs as `hotshot-X.Y.Z-macos.zip`, with a SHA-256 checksum, so
+  installing or updating the app does not require a build (#544).
 
 ## Near term
 
 1. **Package distribution:** keep the current install paths working — Homebrew
-   on macOS, the MSI and script on Windows, the script on Linux — and add
-   another only in response to recorded demand. A Windows winget package is
-   not planned: #422 was closed as not supported, and the manifest submission
+   and the ready-made app archive on macOS, the MSI and script on Windows, the
+   script on Linux — and add another only in response to recorded demand. A
+   Windows winget package is not planned: #422 was closed as not supported, and
+   the manifest submission
    ([microsoft/winget-pkgs#517331](https://github.com/microsoft/winget-pkgs/pull/517331))
    is unmerged. The per-user MSI shipped in v0.3.0 and `windows/install.ps1`
    remain the Windows install paths. Linux distro packages (`.deb`, `.rpm`,

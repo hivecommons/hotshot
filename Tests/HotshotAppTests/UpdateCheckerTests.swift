@@ -161,4 +161,45 @@ final class UpdateCheckerTests: XCTestCase {
         StubProtocol.failure = URLError(.notConnectedToInternet)
         XCTAssertThrowsError(try fetch()?.get())
     }
+
+    /// Replays the shared release-version fixtures every platform's suite
+    /// loads (contract/version-fixtures.json): which `tag_name` strings name
+    /// a release, which bare version strings the guards accept, and how two
+    /// versions compare. A tag this port accepts but the Linux or Windows
+    /// updater rejects splits the fleet — two ports update while the third
+    /// logs a failed check — so a contract edit must fail every platform's
+    /// CI, not only the one that drifted (#565).
+    func testMatchesSharedVersionContractFixtures() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("contract/version-fixtures.json")
+        struct TagCase: Decodable { let name: String; let tag: String; let version: String? }
+        struct NumberCase: Decodable { let name: String; let number: String; let accept: Bool }
+        struct CompareCase: Decodable { let name: String; let left: String; let right: String; let expect: String }
+        struct Fixtures: Decodable {
+            let endpoint: String
+            let tags: [TagCase]
+            let numbers: [NumberCase]
+            let compare: [CompareCase]
+        }
+        let fixtures = try JSONDecoder().decode(Fixtures.self, from: Data(contentsOf: url))
+        XCTAssertEqual(LATEST_RELEASE_URL.absoluteString, fixtures.endpoint)
+        XCTAssertFalse(fixtures.tags.isEmpty)
+        XCTAssertFalse(fixtures.numbers.isEmpty)
+        XCTAssertFalse(fixtures.compare.isEmpty)
+        for c in fixtures.tags {
+            // Through parseLatestRelease, the same path the daily check takes.
+            let data = try JSONEncoder().encode(["tag_name": c.tag])
+            let got = (try? parseLatestRelease(data)).map(\.description)
+            XCTAssertEqual(got, c.version, c.name)
+        }
+        for c in fixtures.numbers {
+            XCTAssertEqual(ReleaseVersion(number: c.number) != nil, c.accept, c.name)
+        }
+        for c in fixtures.compare {
+            let lhs = try XCTUnwrap(ReleaseVersion(number: c.left), c.left)
+            let rhs = try XCTUnwrap(ReleaseVersion(number: c.right), c.right)
+            XCTAssertEqual(lhs < rhs ? "<" : lhs == rhs ? "=" : ">", c.expect, c.name)
+        }
+    }
 }

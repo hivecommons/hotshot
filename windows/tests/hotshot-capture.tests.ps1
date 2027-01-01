@@ -1210,19 +1210,20 @@ Describe 'Compare-HotshotVersion' {
     }
 
     It 'compares numerically, not lexicographically' {
-        Compare-HotshotVersion -Left '0.10' -Right '0.9' | Should -Be '>'
+        Compare-HotshotVersion -Left '0.10.0' -Right '0.9.0' | Should -Be '>'
+        Compare-HotshotVersion -Left '0.3.9' -Right '0.3.10' | Should -Be '<'
     }
 
-    It 'treats a missing trailing field as zero' {
-        Compare-HotshotVersion -Left '0.3' -Right '0.3.0' | Should -Be '='
-        Compare-HotshotVersion -Left '1.0' -Right '1.0.1' | Should -Be '<'
+    It 'compares all three fields, major first' {
+        Compare-HotshotVersion -Left '0.99.99' -Right '1.0.0' | Should -Be '<'
+        Compare-HotshotVersion -Left '1.0.0' -Right '0.99.99' | Should -Be '>'
     }
 }
 
 Describe 'Test-HotshotReleaseVersion' {
-    It 'accepts plain dotted numeric versions' {
+    It 'accepts exactly three dotted numeric fields' {
         Test-HotshotReleaseVersion -Version '0.3.1' | Should -BeTrue
-        Test-HotshotReleaseVersion -Version '1.2' | Should -BeTrue
+        Test-HotshotReleaseVersion -Version '10.20.30' | Should -BeTrue
     }
 
     It 'rejects dev, a leading v, prerelease suffixes and empties' {
@@ -1230,6 +1231,67 @@ Describe 'Test-HotshotReleaseVersion' {
         Test-HotshotReleaseVersion -Version 'v1.2.3' | Should -BeFalse
         Test-HotshotReleaseVersion -Version '0.4.0-beta.1' | Should -BeFalse
         Test-HotshotReleaseVersion -Version '' | Should -BeFalse
+    }
+
+    It 'rejects two and four fields: the contract is exactly X.Y.Z' {
+        Test-HotshotReleaseVersion -Version '1.2' | Should -BeFalse
+        Test-HotshotReleaseVersion -Version '0.3' | Should -BeFalse
+        Test-HotshotReleaseVersion -Version '0.3.1.2' | Should -BeFalse
+    }
+}
+
+Describe 'Release-version contract (contract/version-fixtures.json)' {
+    # The same golden fixtures the Swift and Linux suites replay: which
+    # tag_name strings name a release, which bare version strings the
+    # guards accept, and how two versions compare. A tag this port accepts
+    # but another rejects splits the fleet, so a contract edit must fail
+    # every platform's CI, not only the one that drifted (#565).
+    BeforeAll {
+        $script:VersionFixtures = Get-Content -Raw (Join-Path $PSScriptRoot '..' '..' 'contract' 'version-fixtures.json') | ConvertFrom-Json
+    }
+
+    It 'asks exactly the endpoint the contract names' {
+        $script:SeenUri = ''
+        Get-HotshotLatestRelease -FetchJson {
+            param([string]$Uri, [int]$Timeout)
+            $script:SeenUri = $Uri
+            [pscustomobject]@{ tag_name = 'v0.3.2' }
+        } | Out-Null
+        $script:SeenUri | Should -Be $script:VersionFixtures.endpoint
+    }
+
+    It 'names the same release version as the other ports for every contract tag' {
+        foreach ($case in $script:VersionFixtures.tags) {
+            $script:CaseTag = $case.tag
+            $version = $null
+            $failed = $false
+            try {
+                $version = (Get-HotshotLatestRelease -FetchJson {
+                    param([string]$Uri, [int]$Timeout)
+                    [pscustomobject]@{ tag_name = $script:CaseTag }
+                }).Version
+            } catch {
+                $failed = $true
+            }
+            if ($null -eq $case.version) {
+                $failed | Should -BeTrue -Because "$($case.name): tag '$($case.tag)' must be rejected"
+            } else {
+                $failed | Should -BeFalse -Because "$($case.name): tag '$($case.tag)' must be accepted"
+                $version | Should -Be $case.version -Because $case.name
+            }
+        }
+    }
+
+    It 'accepts and rejects the same bare version strings as the other ports' {
+        foreach ($case in $script:VersionFixtures.numbers) {
+            Test-HotshotReleaseVersion -Version $case.number | Should -Be $case.accept -Because $case.name
+        }
+    }
+
+    It 'orders versions the same as the other ports' {
+        foreach ($case in $script:VersionFixtures.compare) {
+            Compare-HotshotVersion -Left $case.left -Right $case.right | Should -Be $case.expect -Because $case.name
+        }
     }
 }
 
@@ -1330,6 +1392,10 @@ Describe 'Get-HotshotLatestRelease' {
 
     It 'throws when the tag is not a plain release version' {
         { Get-HotshotLatestRelease -FetchJson { [pscustomobject]@{ tag_name = 'v0.4.0-beta.1' } } } | Should -Throw
+    }
+
+    It 'throws when the tag carries no leading v, as the macOS parser refuses it' {
+        { Get-HotshotLatestRelease -FetchJson { [pscustomobject]@{ tag_name = '0.4.0' } } } | Should -Throw
     }
 }
 

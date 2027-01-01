@@ -182,17 +182,17 @@ update_fail() { # $@ = message; exits 1
     exit 1
 }
 
-# Compare two dotted numeric versions field by field (#542): echoes "<", "="
-# or ">" rather than an exit code, which cannot carry all three states.
-# Missing trailing fields count as 0, so 0.3 equals 0.3.0.
+# Compare two release versions (X.Y.Z, the shape is_release_version
+# accepts) field by field (#542): echoes "<", "=" or ">" rather than an
+# exit code, which cannot carry all three states. Three fields exactly,
+# the shape contract/version-fixtures.json pins for every port — the
+# macOS app's ReleaseVersion compares the same three.
 version_cmp() { # $1, $2 = versions like 0.3.1
     local -a a b
-    local i n va vb
+    local i va vb
     IFS=. read -r -a a <<<"$1"
     IFS=. read -r -a b <<<"$2"
-    n="${#a[@]}"
-    [ "${#b[@]}" -gt "$n" ] && n="${#b[@]}"
-    for ((i = 0; i < n; i++)); do
+    for ((i = 0; i < 3; i++)); do
         va="${a[i]:-0}"
         vb="${b[i]:-0}"
         if [ "$va" -lt "$vb" ]; then
@@ -207,11 +207,28 @@ version_cmp() { # $1, $2 = versions like 0.3.1
     printf '='
 }
 
-# True when $1 is a plain dotted numeric version (X.Y.Z), the only shape the
-# update commands compare and stamp; "dev", prerelease suffixes and anything
-# else are not.
+# True when $1 is a plain three-field release version (X.Y.Z), the only
+# shape the update commands compare and stamp — the same contract every
+# port's updater enforces (contract/version-fixtures.json); "dev",
+# two-field and four-field numbers, prerelease suffixes and anything else
+# are not.
 is_release_version() {
-    [[ "$1" =~ ^[0-9]+(\.[0-9]+)*$ ]]
+    [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+# The release version (X.Y.Z, no "v") a latest-release tag names, nothing
+# when the tag is not exactly vX.Y.Z — the strict shape every port's
+# updater accepts (contract/version-fixtures.json), so one odd tag cannot
+# update two platforms and fail on the third. A separate function so the
+# tag rule is testable without the network.
+release_version_from_tag() { # $1 = tag_name from the releases API
+    local ver
+    case "$1" in
+        v*) ver="${1#v}" ;;
+        *) return 1 ;;
+    esac
+    is_release_version "$ver" || return 1
+    printf '%s' "$ver"
 }
 
 # Endpoints for the version commands (#542): this project's own releases,
@@ -243,13 +260,11 @@ fetch_https() { # $1 = url
 # failure. The API's JSON is parsed without jq: jq is an optional dependency
 # CLI detection already refuses to require.
 latest_release_version() {
-    local body tag ver
+    local body tag
     body="$(fetch_https "$HOTSHOT_RELEASE_API")" || return 1
     tag="$(printf '%s\n' "$body" | tr -d '\r' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
     [ -n "$tag" ] || return 1
-    ver="${tag#v}"
-    is_release_version "$ver" || return 1
-    printf '%s' "$ver"
+    release_version_from_tag "$tag" || return 1
 }
 
 # `hotshot-capture --check-update`: say whether a newer release is published.

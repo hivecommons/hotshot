@@ -240,6 +240,19 @@ Describe 'install.ps1 version stamping (#543)' {
         $result.Output | Should -Match 'dev'
     }
 
+    It 'installs dev from a tag that is not exactly three fields' {
+        # contract/version-fixtures.json pins the release shape every port's
+        # updater accepts; a two-field tag is not a version -Update can
+        # compare, so it records dev like a prerelease tag does.
+        New-FakeGit -Tag 'v0.4'
+        $result = Invoke-Installer -Installer (Join-Path $script:FakeSource 'install.ps1')
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        (Get-Content -Raw (Join-Path $script:InstallDir 'hotshot-capture.ps1')) |
+            Should -Match ([regex]::Escape("`$script:HotshotVersion = 'dev'"))
+        $result.Output | Should -Match 'dev'
+    }
+
     It 'installs dev when git names no exact tag (a checkout between releases)' {
         New-FakeGit -Tag '' -ExitCode 128
         $result = Invoke-Installer -Installer (Join-Path $script:FakeSource 'install.ps1')

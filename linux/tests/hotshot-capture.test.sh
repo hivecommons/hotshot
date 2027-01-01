@@ -1988,18 +1988,21 @@ check "e2e no process-tree source: warning not repeated per pid" "$ok"
 # Pure helpers first.
 eval "$(extract_fn version_cmp)"
 eval "$(extract_fn is_release_version)"
+eval "$(extract_fn release_version_from_tag)"
 
 assert_eq "version_cmp: older" "<" "$(version_cmp 0.3.1 0.3.2)"
 assert_eq "version_cmp: newer" ">" "$(version_cmp 0.3.2 0.3.1)"
 assert_eq "version_cmp: equal" "=" "$(version_cmp 0.3.1 0.3.1)"
-assert_eq "version_cmp: numeric, not lexicographic" ">" "$(version_cmp 0.10 0.9)"
-assert_eq "version_cmp: missing trailing field counts as 0" "=" "$(version_cmp 0.3 0.3.0)"
-assert_eq "version_cmp: shorter is lower when shared fields equal" "<" "$(version_cmp 1.0 1.0.1)"
+assert_eq "version_cmp: minor numeric, not lexicographic" ">" "$(version_cmp 0.10.0 0.9.0)"
+assert_eq "version_cmp: patch numeric, not lexicographic" "<" "$(version_cmp 0.3.9 0.3.10)"
+assert_eq "version_cmp: major decides before minor and patch" "<" "$(version_cmp 0.99.99 1.0.0)"
 
 ok=1; is_release_version 0.3.1 && ok=0
 check "is_release_version: X.Y.Z -> yes" "$ok"
-ok=1; is_release_version 1.2 && ok=0
-check "is_release_version: two fields -> yes" "$ok"
+ok=0; is_release_version 1.2 && ok=1
+check "is_release_version: two fields -> no" "$ok"
+ok=0; is_release_version 0.3.1.2 && ok=1
+check "is_release_version: four fields -> no" "$ok"
 ok=0; is_release_version dev && ok=1
 check "is_release_version: dev -> no" "$ok"
 ok=0; is_release_version v1.2.3 && ok=1
@@ -2008,6 +2011,48 @@ ok=0; is_release_version 0.4.0-beta.1 && ok=1
 check "is_release_version: prerelease suffix -> no" "$ok"
 ok=0; is_release_version "" && ok=1
 check "is_release_version: empty -> no" "$ok"
+
+# --- the shared release-version contract (#565) --------------------------
+# contract/version-fixtures.json pins the tag shape, the bare-version guard
+# and the ordering every port's updater enforces — macOS
+# Sources/HotshotCore/ReleaseVersion.swift behind UpdateChecker's
+# parseLatestRelease, this script and the Windows module
+# (HotshotCapture.psm1) — the same way ai-cli-fixtures.json and
+# typed-text-fixtures.json pin the CLI contract: a tag one port accepts and
+# another rejects splits the fleet (two ports update, the third logs a
+# failed check), so this suite replays the file too.
+VERSION_FIXTURES="$(cd "$(dirname "$SCRIPT")/.." && pwd)/contract/version-fixtures.json"
+version_fixture_count="$(jq '.tags | length' "$VERSION_FIXTURES")"
+check "version fixtures: file has tag cases" "$([ "${version_fixture_count:-0}" -gt 0 ] && echo 0 || echo 1)"
+# The endpoint is part of the contract: the update commands must ask
+# exactly the URL the other ports ask.
+fx_endpoint="$(jq -r .endpoint "$VERSION_FIXTURES")"
+grep -qF "HOTSHOT_RELEASE_API=\"$fx_endpoint\"" "$SCRIPT"
+check "version fixtures: update commands ask the contract's endpoint" $?
+for ((i = 0; i < version_fixture_count; i++)); do
+    fx_name="$(jq -r ".tags[$i].name" "$VERSION_FIXTURES")"
+    fx_tag="$(jq -r ".tags[$i].tag" "$VERSION_FIXTURES")"
+    fx_version="$(jq -r ".tags[$i].version // empty" "$VERSION_FIXTURES")"
+    assert_eq "version fixture (tag): $fx_name" "$fx_version" "$(release_version_from_tag "$fx_tag")"
+done
+number_fixture_count="$(jq '.numbers | length' "$VERSION_FIXTURES")"
+check "version fixtures: file has number cases" "$([ "${number_fixture_count:-0}" -gt 0 ] && echo 0 || echo 1)"
+for ((i = 0; i < number_fixture_count; i++)); do
+    fx_name="$(jq -r ".numbers[$i].name" "$VERSION_FIXTURES")"
+    fx_number="$(jq -r ".numbers[$i].number" "$VERSION_FIXTURES")"
+    fx_accept="$(jq -r ".numbers[$i].accept" "$VERSION_FIXTURES")"
+    if is_release_version "$fx_number"; then fx_got="true"; else fx_got="false"; fi
+    assert_eq "version fixture (number): $fx_name" "$fx_accept" "$fx_got"
+done
+compare_fixture_count="$(jq '.compare | length' "$VERSION_FIXTURES")"
+check "version fixtures: file has compare cases" "$([ "${compare_fixture_count:-0}" -gt 0 ] && echo 0 || echo 1)"
+for ((i = 0; i < compare_fixture_count; i++)); do
+    fx_name="$(jq -r ".compare[$i].name" "$VERSION_FIXTURES")"
+    fx_left="$(jq -r ".compare[$i].left" "$VERSION_FIXTURES")"
+    fx_right="$(jq -r ".compare[$i].right" "$VERSION_FIXTURES")"
+    fx_expect="$(jq -r ".compare[$i].expect" "$VERSION_FIXTURES")"
+    assert_eq "version fixture (compare): $fx_name" "$fx_expect" "$(version_cmp "$fx_left" "$fx_right")"
+done
 
 # --version: a checkout copy has no recorded version, needs no graphical
 # session (it exits during argument parsing), and logs nothing.

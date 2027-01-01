@@ -474,6 +474,14 @@ assert_contains "version (non-release tag): installs as dev" "(version dev)" "$o
 assert_eq "version (non-release tag): --version prints dev" "hotshot dev" \
     "$(bash "$VP2/hotshot-capture" --version)"
 
+# A tag that is not exactly three fields is not a version the update
+# commands can compare either (contract/version-fixtures.json pins the
+# shape every port's updater accepts), so it installs as dev too.
+out="$(run_installer_git v0.4 --prefix "$VP2" 2>&1)"
+assert_contains "version (two-field tag): installs as dev" "(version dev)" "$out"
+assert_eq "version (two-field tag): --version prints dev" "hotshot dev" \
+    "$(bash "$VP2/hotshot-capture" --version)"
+
 # No git at all -> dev, and (the stamp rewrite being a no-op on the dev
 # placeholder) the installed file is byte-identical to the source.
 NOGIT="$TMP/nogit-tools"

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "description": "Cross-platform release-version contract for the self-update check. All three ports ask the endpoint below and decide from its tag_name whether the installed copy should move to that release: macOS Sources/HotshotApp/UpdateChecker.swift parseLatestRelease (Sources/HotshotCore/ReleaseVersion.swift), Linux linux/hotshot-capture.sh (release_version_from_tag, is_release_version, version_cmp) and Windows windows/HotshotCapture.psm1 (Get-HotshotLatestRelease, Test-HotshotReleaseVersion, Compare-HotshotVersion). A tag one port accepts and another rejects splits the fleet — two ports update while the third logs a failed check — so every suite replays this file the way it replays the CLI fixtures: the tags cases pin which tag_name each port turns into a release version (version null = rejected), the numbers cases pin the bare version strings the guards accept (stamped installs and package records), and the compare cases pin the ordering.",
+  "endpoint": "https://api.github.com/repos/hivecommons/hotshot/releases/latest",
+  "tagRule": "A tag names a release exactly when it is a lowercase 'v' followed by three plain numbers, vX.Y.Z — no fewer or more fields, no prerelease suffix, no other prefix or casing. The rule is strict because the tag comes from the network and ends up in URLs, file names and command arguments. The number without the 'v' is what the updaters compare, stamp and build download names from.",
+  "numberRule": "A bare version string is a release version exactly when it is three plain numbers, X.Y.Z — the shape linux/install.sh and windows/install.ps1 stamp and the MSI package record carries. 'dev', a leading 'v', two or four fields, and anything else are not.",
+  "compareRule": "Two release versions compare field by field, numerically: major, then minor, then patch.",
+  "tags": [
+    { "name": "a release tag", "tag": "v0.3.1", "version": "0.3.1" },
+    { "name": "large fields", "tag": "v10.20.30", "version": "10.20.30" },
+    { "name": "zero fields", "tag": "v0.0.0", "version": "0.0.0" },
+    { "name": "two fields", "tag": "v0.3", "version": null },
+    { "name": "four fields", "tag": "v0.3.1.2", "version": null },
+    { "name": "no leading v", "tag": "0.3.1", "version": null },
+    { "name": "capital V", "tag": "V0.3.1", "version": null },
+    { "name": "double v", "tag": "vv0.3.1", "version": null },
+    { "name": "prerelease suffix", "tag": "v0.4.0-beta.1", "version": null },
+    { "name": "non-numeric field", "tag": "v0.3.x", "version": null },
+    { "name": "empty field", "tag": "v0..1", "version": null },
+    { "name": "trailing space", "tag": "v0.3.1 ", "version": null },
+    { "name": "dev", "tag": "dev", "version": null },
+    { "name": "empty tag", "tag": "", "version": null }
+  ],
+  "numbers": [
+    { "name": "a stamped release version", "number": "0.3.1", "accept": true },
+    { "name": "large fields", "number": "10.20.30", "accept": true },
+    { "name": "two fields", "number": "0.3", "accept": false },
+    { "name": "four fields", "number": "0.3.1.2", "accept": false },
+    { "name": "leading v", "number": "v0.3.1", "accept": false },
+    { "name": "dev placeholder", "number": "dev", "accept": false },
+    { "name": "prerelease suffix", "number": "0.4.0-beta.1", "accept": false },
+    { "name": "non-numeric field", "number": "0.3.x", "accept": false },
+    { "name": "empty", "number": "", "accept": false }
+  ],
+  "compare": [
+    { "name": "patch older", "left": "0.3.1", "right": "0.3.2", "expect": "<" },
+    { "name": "patch newer", "left": "0.3.2", "right": "0.3.1", "expect": ">" },
+    { "name": "equal", "left": "0.3.1", "right": "0.3.1", "expect": "=" },
+    { "name": "minor numeric, not lexicographic", "left": "0.10.0", "right": "0.9.0", "expect": ">" },
+    { "name": "patch numeric, not lexicographic", "left": "0.3.9", "right": "0.3.10", "expect": "<" },
+    { "name": "major decides before minor and patch", "left": "0.99.99", "right": "1.0.0", "expect": "<" },
+    { "name": "major newer", "left": "1.0.0", "right": "0.99.99", "expect": ">" }
+  ]
+}

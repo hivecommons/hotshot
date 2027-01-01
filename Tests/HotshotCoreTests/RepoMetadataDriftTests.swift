@@ -199,6 +199,48 @@ final class RepoMetadataDriftTests: XCTestCase {
         XCTAssertTrue(repoFileExists("windows/hotshot-capture.ps1"), "the form names `hotshot-capture.ps1`; it moved")
     }
 
+    /// Every platform restates the GitHub repository identity while checking
+    /// and downloading updates. Their own tests only pin those copies in
+    /// isolation, so pin all of them here to one expected slug and URL shape.
+    func testUpdateEndpointsMatchTheReleaseRepository() throws {
+        let organization = "hivecommons"
+        let repositoryName = "hotshot"
+        let repository = "\(organization)/\(repositoryName)"
+        let formula = "\(organization)/hive/\(repositoryName)"
+        let github = "https://github.com/\(repository)"
+        let api = "https://api.github.com/repos/\(repository)/releases/latest"
+        let checks = [
+            ("Sources/HotshotApp/UpdateChecker.swift", api, "latest-release API"),
+            ("Sources/HotshotApp/Updater.swift", formula, "Homebrew formula"),
+            ("Sources/HotshotApp/Updater.swift", "\(github).git", "source clone URL"),
+            (
+                "Sources/HotshotApp/Updater.swift",
+                "\(github)/releases/download/\\(release.tag)/hotshot-\\(release)-macos.zip",
+                "macOS app download URL"
+            ),
+            (
+                "Sources/HotshotApp/UpdateController.swift",
+                "\(github)/releases/tag/\\(release.tag)",
+                "release page URL"
+            ),
+            ("linux/hotshot-capture.sh", api, "latest-release API"),
+            ("linux/hotshot-capture.sh", "\(github)/archive/refs/tags", "release archive base URL"),
+            ("windows/hotshot-capture.ps1", api, "latest-release API"),
+            ("windows/HotshotCapture.psm1", api, "latest-release API"),
+            (
+                "windows/HotshotCapture.psm1",
+                "\(github)/archive/refs/tags/v$Version.zip",
+                "source archive URL"
+            ),
+        ]
+
+        for (path, literal, endpoint) in checks {
+            XCTAssertTrue(
+                try repoText(path).contains(literal),
+                "\(path) no longer uses the expected \(endpoint) for \(repository): \(literal)")
+        }
+    }
+
     func testRepoLinksInIssueFormsResolveToCheckedInFiles() throws {
         var linked = 0
         for form in try issueForms() {

@@ -93,4 +93,10 @@ jobs:
       contents: write
     # scripts/release-macos.sh reads the signing and notarization secrets;
     # a called workflow sees no secrets unless the caller hands them over.
-    secrets: inherit
+    secrets:
+      HOTSHOT_MACOS_SIGNING_P12: ${{ secrets.HOTSHOT_MACOS_SIGNING_P12 }}
+      HOTSHOT_MACOS_SIGNING_PASSWORD: ${{ secrets.HOTSHOT_MACOS_SIGNING_PASSWORD }}
+      HOTSHOT_MACOS_SIGNING_IDENTITY: ${{ secrets.HOTSHOT_MACOS_SIGNING_IDENTITY }}
+      HOTSHOT_NOTARY_KEY: ${{ secrets.HOTSHOT_NOTARY_KEY }}
+      HOTSHOT_NOTARY_KEY_ID: ${{ secrets.HOTSHOT_NOTARY_KEY_ID }}
+      HOTSHOT_NOTARY_ISSUER: ${{ secrets.HOTSHOT_NOTARY_ISSUER }}

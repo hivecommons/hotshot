@@ -39,6 +39,19 @@ on:
         required: false
         type: string
         default: ''
+    secrets:
+      HOTSHOT_MACOS_SIGNING_P12:
+        required: false
+      HOTSHOT_MACOS_SIGNING_PASSWORD:
+        required: false
+      HOTSHOT_MACOS_SIGNING_IDENTITY:
+        required: false
+      HOTSHOT_NOTARY_KEY:
+        required: false
+      HOTSHOT_NOTARY_KEY_ID:
+        required: false
+      HOTSHOT_NOTARY_ISSUER:
+        required: false
 
 permissions:
   contents: write

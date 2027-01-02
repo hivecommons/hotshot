@@ -70,7 +70,7 @@ No dragging files around. No copy-pasting paths. No "here let me find where that
 
 ## Install
 
-Requires macOS 13+. The download needs nothing else; building from source (or the Homebrew formula, which builds from source) also needs Swift (comes with Xcode or Xcode Command Line Tools).
+Requires macOS 13+. The download needs nothing else; building from source by hand also needs Swift (comes with Xcode or Xcode Command Line Tools). The Homebrew formula builds from source too, but it requires a full Xcode 15+ install; the Command Line Tools alone are not enough for it.
 
 ### Homebrew (recommended)
 

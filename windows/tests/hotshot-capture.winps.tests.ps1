@@ -239,17 +239,15 @@ exit $LASTEXITCODE
 }
 
 Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
-    BeforeEach {
-        $script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hotshot-winps-tests-' + [guid]::NewGuid())
-        New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
-    }
-
-    AfterEach {
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
-    }
-
     Context 'HotshotCapture.psm1 module functions' {
-        BeforeEach {
+        # One probe run serves every It below: they only compare fields of
+        # the one JSON object it printed against values computed in this
+        # (pwsh) host, so the child powershell.exe runs once in BeforeAll
+        # instead of once per It (issue #573). The temp root therefore
+        # belongs to this context, not to a per-It Describe hook.
+        BeforeAll {
+            $script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hotshot-winps-tests-' + [guid]::NewGuid())
+            New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
             $probe = Join-Path $script:TempRoot 'probe.ps1'
             Set-Content -Path $probe -Value $script:ModuleProbe
             $env:HOTSHOT_TEST_MODULE = $script:ModuleSrc
@@ -260,8 +258,9 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
             $script:Got = if ($script:Result.ExitCode -eq 0) { $script:Result.Stdout[-1] | ConvertFrom-Json } else { $null }
         }
 
-        AfterEach {
+        AfterAll {
             Remove-Item Env:HOTSHOT_TEST_MODULE, Env:HOTSHOT_TEST_CWD, Env:HOTSHOT_LOG_FILE -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
         }
 
         It 'imports and runs under Windows PowerShell 5' {
@@ -382,7 +381,11 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
     }
 
     Context 'hotshot-capture.ps1 entry script' {
+        # Each It here steers the child run differently, so the temp root
+        # (and the stub call log inside it) is per-It.
         BeforeEach {
+            $script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hotshot-winps-tests-' + [guid]::NewGuid())
+            New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
             Copy-Item $script:CaptureSrc (Join-Path $script:TempRoot 'hotshot-capture.ps1')
             Set-Content -Path (Join-Path $script:TempRoot 'HotshotCapture.psm1') -Value $script:StubModule
             $script:Driver = Join-Path $script:TempRoot 'driver.ps1'
@@ -396,6 +399,7 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
 
         AfterEach {
             Remove-Item Env:HOTSHOT_TEST_SCRIPT, Env:HOTSHOT_TEST_LOG, Env:HOTSHOT_TEST_DIR, Env:HOTSHOT_TEST_IMAGE -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
         }
 
         It 'captures, saves, loads the clipboard and injects in contract order' {
@@ -446,6 +450,8 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
 
     Context 'install.ps1 installer' {
         BeforeEach {
+            $script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hotshot-winps-tests-' + [guid]::NewGuid())
+            New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
             $script:OrigLocalAppData = $env:LOCALAPPDATA
             $env:LOCALAPPDATA = $script:TempRoot
             $script:InstallDir = Join-Path $script:TempRoot 'Hotshot'
@@ -456,6 +462,7 @@ Describe 'Windows PowerShell 5.1 compatibility' -Skip:(-not $script:WinPS) {
         AfterEach {
             Remove-Item -Force -ErrorAction SilentlyContinue $script:ShortcutPath
             $env:LOCALAPPDATA = $script:OrigLocalAppData
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
         }
 
         It 'installs the scripts and a shortcut that targets Windows PowerShell, then uninstalls cleanly' {

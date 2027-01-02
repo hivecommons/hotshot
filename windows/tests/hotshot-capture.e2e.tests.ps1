@@ -4,7 +4,7 @@
 # capture steps, which value flows into which call, and the failure exits -
 # by running the real script against a recording stub of HotshotCapture.psm1.
 #
-# Every run copies the script next to the stub module in a per-test temp
+# Every run copies the script next to the stub module in a per-run temp
 # directory (the script imports the module relative to $PSScriptRoot) and
 # shadows Start-Process with a recording function so the Snipping Tool is
 # never launched. Each stub appends one JSON line per call to
@@ -12,6 +12,11 @@
 #
 # The script calls `exit`, so it must always run in a child pwsh process -
 # never dot-sourced or &-invoked - or a failure path would kill the test host.
+#
+# The child pwsh spawn (~0.5-1.3s) is the per-test floor, not the assertions,
+# so contexts whose It blocks only read one recorded run share a single
+# BeforeAll invocation (issue #573); only the Its that vary the arguments or
+# the fixture run a child shell of their own.
 
 BeforeAll {
     $script:CaptureSrc = Join-Path $PSScriptRoot '..' 'hotshot-capture.ps1'
@@ -215,10 +220,13 @@ function Start-Process {
         param([string]$Function)
         @(Read-StubCallLog | Where-Object { $_.fn -eq $Function })
     }
-}
 
-Describe 'hotshot-capture.ps1' {
-    BeforeEach {
+    # Creates the fixture one child run needs: a fresh temp root holding the
+    # script copy and the stub module, plus the env vars the child shell and
+    # the stub call log read. A context that shares one run across its It
+    # blocks calls this from BeforeAll; a Describe whose every It runs the
+    # script with different arguments calls it from BeforeEach.
+    function New-CaptureFixture {
         $script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hotshot-capture-e2e-' + [guid]::NewGuid())
         New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
         Copy-Item $script:CaptureSrc (Join-Path $script:TempRoot 'hotshot-capture.ps1')
@@ -234,7 +242,10 @@ Describe 'hotshot-capture.ps1' {
         Remove-Item Env:HOTSHOT_VERBOSE_LOGGING -ErrorAction SilentlyContinue
     }
 
-    AfterEach {
+    # Restores the environment New-CaptureFixture saved and clears the
+    # steering variables the child run may have set, then deletes the temp
+    # root. Pairs with New-CaptureFixture in AfterAll / AfterEach.
+    function Remove-CaptureFixture {
         if ($null -ne $script:OrigHotshotDir) { $env:HOTSHOT_DIR = $script:OrigHotshotDir } else { Remove-Item Env:HOTSHOT_DIR -ErrorAction SilentlyContinue }
         if ($null -ne $script:OrigVerboseLogging) { $env:HOTSHOT_VERBOSE_LOGGING = $script:OrigVerboseLogging } else { Remove-Item Env:HOTSHOT_VERBOSE_LOGGING -ErrorAction SilentlyContinue }
         Remove-Item Env:HOTSHOT_TEST_SCRIPT, Env:HOTSHOT_TEST_LOG, Env:HOTSHOT_TEST_IMAGE, Env:HOTSHOT_TEST_CLI, `
@@ -242,12 +253,22 @@ Describe 'hotshot-capture.ps1' {
             Env:HOTSHOT_TEST_MSI_VERSION, Env:HOTSHOT_TEST_LATEST, Env:HOTSHOT_TEST_LATEST_FAIL, Env:HOTSHOT_TEST_UPDATE_EXIT -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $script:TempRoot
     }
+}
 
+Describe 'hotshot-capture.ps1' {
+    # Every It in these contexts only asserts against one recorded run -
+    # $script:Result, the stub call log, the fixture on disk - so each
+    # context runs the script once in BeforeAll and shares the result
+    # across its It blocks (issue #573); the Its stay independent between
+    # contexts because each context builds its own fixture.
     Context 'successful capture' {
-        BeforeEach {
+        BeforeAll {
+            New-CaptureFixture
             $script:Before = Get-Date
             $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage -Cli 'claude'
         }
+
+        AfterAll { Remove-CaptureFixture }
 
         It 'exits 0 and prints the saved screenshot path' {
             $script:Result.ExitCode | Should -Be 0 -Because $script:Result.Stderr
@@ -322,13 +343,15 @@ Describe 'hotshot-capture.ps1' {
     }
 
     Context 'unexpected error outside the handled steps' {
-        BeforeEach {
+        BeforeAll {
+            New-CaptureFixture
             $env:HOTSHOT_TEST_DETECT_FAIL = '1'
             $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage
         }
 
-        AfterEach {
+        AfterAll {
             Remove-Item Env:HOTSHOT_TEST_DETECT_FAIL -ErrorAction SilentlyContinue
+            Remove-CaptureFixture
         }
 
         It 'exits 1 and stops before typing' {
@@ -350,6 +373,157 @@ Describe 'hotshot-capture.ps1' {
                 Should -Be 'capture failed unexpectedly (InvalidOperationException: boom at C:\secret\shots\hotshot-stub.png)'
         }
     }
+
+    Context 'cancelled or timed-out capture' {
+        BeforeAll {
+            New-CaptureFixture
+            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`""   # no image
+        }
+
+        AfterAll { Remove-CaptureFixture }
+
+        It 'exits 1 with a hotshot-prefixed error' {
+            $script:Result.ExitCode | Should -Be 1
+            $script:Result.Stderr | Should -Match 'hotshot: capture cancelled or timed out'
+            $script:Result.Stdout | Should -BeNullOrEmpty
+        }
+
+        It 'mirrors the fatal line to the local diagnostic log (issue #414)' {
+            $mirrored = Get-StubCall 'Add-HotshotDiagnosticLog'
+            $mirrored.Count | Should -Be 1
+            $mirrored[0].Line | Should -Be 'hotshot: capture cancelled or timed out (no image appeared on the clipboard)'
+        }
+
+        It 'stops before touching the filesystem, clipboard or terminal' {
+            Test-Path $script:ShotDir | Should -BeFalse
+            (Read-StubCallLog | ForEach-Object { $_.fn }) | Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
+        }
+
+        It 'raises a user notification with the failure message' {
+            $notify = Get-StubCall 'Show-HotshotFailureNotification'
+            $notify.Count | Should -Be 1
+            $notify[0].Message | Should -Be 'capture cancelled or timed out (no image appeared on the clipboard)'
+        }
+    }
+
+    Context 'screenshot directory cannot be created (block parent: <BlockParent>)' -ForEach @(
+        @{ BlockParent = $true }
+        @{ BlockParent = $false }
+    ) {
+        # One run per -ForEach case: BlockParent differs between them.
+        BeforeAll {
+            New-CaptureFixture
+            # Exercise real filesystem failures both at -Dir and in its parent.
+            $script:BlockingPath = if ($BlockParent) { Split-Path -Parent $script:ShotDir } else { $script:ShotDir }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script:BlockingPath) | Out-Null
+            Set-Content -LiteralPath $script:BlockingPath -Value 'blocking-file'
+            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage
+        }
+
+        AfterAll { Remove-CaptureFixture }
+
+        It 'exits 1 with a hotshot-prefixed error naming the failure type' {
+            $script:Result.ExitCode | Should -Be 1
+            $script:Result.Stderr | Should -Match 'hotshot: cannot create screenshot directory <redacted> \(IOException\)'
+            $script:Result.Stdout | Should -BeNullOrEmpty
+        }
+
+        It 'does not leak the screenshot folder path or the .NET message into the error' {
+            $unwrapped = $script:Result.Stderr -replace '\r?\n\s*(\|\s?)?', ''
+            $unwrapped | Should -Not -Match ([regex]::Escape($script:ShotDir))
+            # PowerShell's error header includes the script in TempRoot;
+            # the blocking parent path must still be redacted from the message.
+            $unwrapped | Should -Not -Match ([regex]::Escape($script:BlockingPath))
+            $unwrapped | Should -Not -Match 'already\s*exists'
+        }
+
+        It 'stops before reserving, saving, touching the clipboard or typing' {
+            (Read-StubCallLog | ForEach-Object { $_.fn }) |
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
+        }
+
+        It 'raises a user notification with the redacted failure message' {
+            $notify = Get-StubCall 'Show-HotshotFailureNotification'
+            $notify.Count | Should -Be 1
+            $notify[0].Message | Should -Be 'cannot create screenshot directory <redacted> (IOException)'
+        }
+    }
+
+    # Parity with linux/hotshot-capture.sh `die "cannot reserve ..."` (#335):
+    # a non-collision reservation error (read-only folder) must exit through
+    # Fail, not as a raw terminating error that prints the full path.
+    Context 'screenshot file cannot be reserved' {
+        BeforeAll {
+            New-CaptureFixture
+            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage -ReserveFails
+        }
+
+        AfterAll { Remove-CaptureFixture }
+
+        It 'exits 1 with a hotshot-prefixed error naming the failure type' {
+            $script:Result.ExitCode | Should -Be 1
+            $script:Result.Stderr | Should -Match 'hotshot: cannot reserve a screenshot file in <redacted> \(UnauthorizedAccessException\)'
+            $script:Result.Stdout | Should -BeNullOrEmpty
+        }
+
+        It 'does not leak the screenshot folder path into the error' {
+            $script:Result.Stderr | Should -Not -Match ([regex]::Escape($script:ShotDir))
+        }
+
+        It 'stops before saving, touching the clipboard or typing' {
+            (Read-StubCallLog | ForEach-Object { $_.fn }) |
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
+        }
+
+        It 'raises a user notification with the redacted failure message' {
+            $notify = Get-StubCall 'Show-HotshotFailureNotification'
+            $notify.Count | Should -Be 1
+            $notify[0].Message | Should -Be 'cannot reserve a screenshot file in <redacted> (UnauthorizedAccessException)'
+        }
+    }
+
+    # The save error must go through the same redaction as the reservation
+    # error: System.Drawing.Common's Image.Save names the directory and the
+    # file when the folder vanished between reservation and save.
+    Context 'screenshot file cannot be saved' {
+        BeforeAll {
+            New-CaptureFixture
+            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage -SaveFails
+        }
+
+        AfterAll { Remove-CaptureFixture }
+
+        It 'exits 1 with a hotshot-prefixed error naming the failure type' {
+            $script:Result.ExitCode | Should -Be 1
+            $script:Result.Stderr | Should -Match 'hotshot: could not save screenshot in <redacted> \(DirectoryNotFoundException\)'
+            $script:Result.Stdout | Should -BeNullOrEmpty
+        }
+
+        It 'does not leak the screenshot folder path or the .NET message into the error' {
+            $script:Result.Stderr | Should -Not -Match ([regex]::Escape($script:ShotDir))
+            $script:Result.Stderr | Should -Not -Match 'does not exist'
+        }
+
+        It 'removes the empty reservation and stops before the clipboard or typing' {
+            Test-Path -LiteralPath $script:ExpectedShot | Should -BeFalse
+            (Read-StubCallLog | ForEach-Object { $_.fn }) |
+                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
+        }
+
+        It 'raises a user notification with the redacted failure message' {
+            $notify = Get-StubCall 'Show-HotshotFailureNotification'
+            $notify.Count | Should -Be 1
+            $notify[0].Message | Should -Be 'could not save screenshot in <redacted> (DirectoryNotFoundException)'
+        }
+    }
+}
+
+Describe 'hotshot-capture.ps1 runs that vary arguments or fixtures' {
+    # Each It here changes the arguments, the environment or the fixture the
+    # run sees, so every one runs the script in its own child shell against
+    # its own fixture - these cannot share a BeforeAll run (issue #573).
+    BeforeEach { New-CaptureFixture }
+    AfterEach { Remove-CaptureFixture }
 
     It 'passes the plain CLI classification through unchanged' {
         $result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage -Cli 'plain'
@@ -402,35 +576,6 @@ Describe 'hotshot-capture.ps1' {
         }
     }
 
-    Context 'cancelled or timed-out capture' {
-        BeforeEach {
-            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`""   # no image
-        }
-
-        It 'exits 1 with a hotshot-prefixed error' {
-            $script:Result.ExitCode | Should -Be 1
-            $script:Result.Stderr | Should -Match 'hotshot: capture cancelled or timed out'
-            $script:Result.Stdout | Should -BeNullOrEmpty
-        }
-
-        It 'mirrors the fatal line to the local diagnostic log (issue #414)' {
-            $mirrored = Get-StubCall 'Add-HotshotDiagnosticLog'
-            $mirrored.Count | Should -Be 1
-            $mirrored[0].Line | Should -Be 'hotshot: capture cancelled or timed out (no image appeared on the clipboard)'
-        }
-
-        It 'stops before touching the filesystem, clipboard or terminal' {
-            Test-Path $script:ShotDir | Should -BeFalse
-            (Read-StubCallLog | ForEach-Object { $_.fn }) | Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
-        }
-
-        It 'raises a user notification with the failure message' {
-            $notify = Get-StubCall 'Show-HotshotFailureNotification'
-            $notify.Count | Should -Be 1
-            $notify[0].Message | Should -Be 'capture cancelled or timed out (no image appeared on the clipboard)'
-        }
-    }
-
     It 'accepts an existing screenshot directory and preserves its contents' {
         New-Item -ItemType Directory -Force -Path $script:ShotDir | Out-Null
         $existingFile = Join-Path $script:ShotDir 'existing.png'
@@ -440,45 +585,6 @@ Describe 'hotshot-capture.ps1' {
         $result.Stdout[-1] | Should -Be $script:ExpectedShot
         Test-Path -LiteralPath $script:ExpectedShot | Should -BeTrue
         Get-Content -LiteralPath $existingFile | Should -Be 'existing-screenshot'
-    }
-
-    Context 'screenshot directory cannot be created (block parent: <BlockParent>)' -ForEach @(
-        @{ BlockParent = $true }
-        @{ BlockParent = $false }
-    ) {
-        BeforeEach {
-            # Exercise real filesystem failures both at -Dir and in its parent.
-            $script:BlockingPath = if ($BlockParent) { Split-Path -Parent $script:ShotDir } else { $script:ShotDir }
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script:BlockingPath) | Out-Null
-            Set-Content -LiteralPath $script:BlockingPath -Value 'blocking-file'
-            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage
-        }
-
-        It 'exits 1 with a hotshot-prefixed error naming the failure type' {
-            $script:Result.ExitCode | Should -Be 1
-            $script:Result.Stderr | Should -Match 'hotshot: cannot create screenshot directory <redacted> \(IOException\)'
-            $script:Result.Stdout | Should -BeNullOrEmpty
-        }
-
-        It 'does not leak the screenshot folder path or the .NET message into the error' {
-            $unwrapped = $script:Result.Stderr -replace '\r?\n\s*(\|\s?)?', ''
-            $unwrapped | Should -Not -Match ([regex]::Escape($script:ShotDir))
-            # PowerShell's error header includes the script in TempRoot;
-            # the blocking parent path must still be redacted from the message.
-            $unwrapped | Should -Not -Match ([regex]::Escape($script:BlockingPath))
-            $unwrapped | Should -Not -Match 'already\s*exists'
-        }
-
-        It 'stops before reserving, saving, touching the clipboard or typing' {
-            (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
-        }
-
-        It 'raises a user notification with the redacted failure message' {
-            $notify = Get-StubCall 'Show-HotshotFailureNotification'
-            $notify.Count | Should -Be 1
-            $notify[0].Message | Should -Be 'cannot create screenshot directory <redacted> (IOException)'
-        }
     }
 
     It 'shows the folder in the directory creation error when HOTSHOT_VERBOSE_LOGGING=1' {
@@ -493,36 +599,6 @@ Describe 'hotshot-capture.ps1' {
         $unwrapped | Should -Not -Match '<redacted>|already\s*exists'
     }
 
-    # Parity with linux/hotshot-capture.sh `die "cannot reserve ..."` (#335):
-    # a non-collision reservation error (read-only folder) must exit through
-    # Fail, not as a raw terminating error that prints the full path.
-    Context 'screenshot file cannot be reserved' {
-        BeforeEach {
-            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage -ReserveFails
-        }
-
-        It 'exits 1 with a hotshot-prefixed error naming the failure type' {
-            $script:Result.ExitCode | Should -Be 1
-            $script:Result.Stderr | Should -Match 'hotshot: cannot reserve a screenshot file in <redacted> \(UnauthorizedAccessException\)'
-            $script:Result.Stdout | Should -BeNullOrEmpty
-        }
-
-        It 'does not leak the screenshot folder path into the error' {
-            $script:Result.Stderr | Should -Not -Match ([regex]::Escape($script:ShotDir))
-        }
-
-        It 'stops before saving, touching the clipboard or typing' {
-            (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
-        }
-
-        It 'raises a user notification with the redacted failure message' {
-            $notify = Get-StubCall 'Show-HotshotFailureNotification'
-            $notify.Count | Should -Be 1
-            $notify[0].Message | Should -Be 'cannot reserve a screenshot file in <redacted> (UnauthorizedAccessException)'
-        }
-    }
-
     It 'shows the folder in the reservation error when HOTSHOT_VERBOSE_LOGGING=1' {
         $env:HOTSHOT_VERBOSE_LOGGING = '1'
         $result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage -ReserveFails
@@ -534,38 +610,6 @@ Describe 'hotshot-capture.ps1' {
         $unwrapped | Should -Match 'hotshot: cannot reserve a screenshot file in\s*'
         $unwrapped | Should -Match ([regex]::Escape($script:ShotDir))
         $unwrapped | Should -Not -Match 'cannot reserve a screenshot file in\s*<redacted>'
-    }
-
-    # The save error must go through the same redaction as the reservation
-    # error: System.Drawing.Common's Image.Save names the directory and the
-    # file when the folder vanished between reservation and save.
-    Context 'screenshot file cannot be saved' {
-        BeforeEach {
-            $script:Result = Invoke-CaptureScript -Arguments "-Dir `"$script:ShotDir`"" -WithImage -SaveFails
-        }
-
-        It 'exits 1 with a hotshot-prefixed error naming the failure type' {
-            $script:Result.ExitCode | Should -Be 1
-            $script:Result.Stderr | Should -Match 'hotshot: could not save screenshot in <redacted> \(DirectoryNotFoundException\)'
-            $script:Result.Stdout | Should -BeNullOrEmpty
-        }
-
-        It 'does not leak the screenshot folder path or the .NET message into the error' {
-            $script:Result.Stderr | Should -Not -Match ([regex]::Escape($script:ShotDir))
-            $script:Result.Stderr | Should -Not -Match 'does not exist'
-        }
-
-        It 'removes the empty reservation and stops before the clipboard or typing' {
-            Test-Path -LiteralPath $script:ExpectedShot | Should -BeFalse
-            (Read-StubCallLog | ForEach-Object { $_.fn }) |
-                Should -Be @('Start-Process', 'Wait-HotshotClipboardImage', 'Get-HotshotShotPath', 'Image.Save', 'Show-HotshotFailureNotification', 'Add-HotshotDiagnosticLog')
-        }
-
-        It 'raises a user notification with the redacted failure message' {
-            $notify = Get-StubCall 'Show-HotshotFailureNotification'
-            $notify.Count | Should -Be 1
-            $notify[0].Message | Should -Be 'could not save screenshot in <redacted> (DirectoryNotFoundException)'
-        }
     }
 
     It 'shows the folder and the .NET message in the save error when HOTSHOT_VERBOSE_LOGGING=1' {

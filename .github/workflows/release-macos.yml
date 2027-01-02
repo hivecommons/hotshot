@@ -74,6 +74,21 @@ jobs:
           # the tag input when given (dispatch/call), otherwise the ref the
           # event ran on (the tag itself for a tag push).
           ref: ${{ inputs.tag || github.ref }}
+      # A tag cut before scripts/release-macos.sh entered the default branch
+      # (2026-12-31, #547) carries no script in its tree, so the build step
+      # below would die as `bash: scripts/release-macos.sh: No such file or
+      # directory` with nothing actionable — the dead end the rollback
+      # runbook's zip remediation hit for every then-existing release tag
+      # (issue #571). Those releases never carry an app download; say so
+      # instead of failing cryptically.
+      - name: Refuse tags that predate the macOS app zip
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          test -f scripts/release-macos.sh || {
+            echo "::error::$TAG predates the macOS app zip job: its tree carries no scripts/release-macos.sh (the script entered the default branch on 2026-12-31, #547), so its release never carries an app download. Build the tag from source instead (runbooks/release-rollback.md, Contain)."
+            exit 1
+          }
       - name: Build, zip and attach Hotshot.app
         env:
           GH_TOKEN: ${{ github.token }}

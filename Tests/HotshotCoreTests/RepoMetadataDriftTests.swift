@@ -428,6 +428,57 @@ final class RepoMetadataDriftTests: XCTestCase {
         XCTAssertEqual(macosErrors, [], "\(Self.rollbackRunbook) is out of step with the macOS app download")
     }
 
+    /// The runbook's "No macOS app zip" remediation dispatches
+    /// `release-macos.yml`, which checks out the named tag and runs
+    /// `scripts/release-macos.sh` from that tag's tree. The script entered
+    /// the default branch on 2026-12-31 (#547), after every release tag cut
+    /// before it, so for those tags the dispatch dead-ended: the checkout
+    /// had no script and the job failed with
+    /// `bash: scripts/release-macos.sh: No such file or directory` (issue
+    /// #571). Two things keep that dead end from coming back: the workflow
+    /// refuses a tag whose tree lacks the script with a message naming the
+    /// runbook, and the runbook scopes the dispatch to releases from v0.4.0
+    /// (the first cut after the script landed), sending older tags to
+    /// Contain's build-from-source path.
+    func testMacOSZipRemediationIsScopedToTagsThatCarryTheScript() throws {
+        let workflow = try repoText(Self.macosReleaseWorkflow)
+        // The guard must run before the step that invokes the script, so a
+        // tag without it fails with the message, not `No such file or
+        // directory`.
+        let buildStep = try XCTUnwrap(
+            workflow.range(of: "run: bash scripts/release-macos.sh"),
+            "\(Self.macosReleaseWorkflow) no longer runs \(Self.macosReleaseScript)")
+        let guardStep = try XCTUnwrap(
+            workflow.range(of: "test -f scripts/release-macos.sh"),
+            "\(Self.macosReleaseWorkflow) no longer refuses a tag whose tree lacks \(Self.macosReleaseScript)")
+        XCTAssertTrue(
+            guardStep.lowerBound < buildStep.lowerBound,
+            "\(Self.macosReleaseWorkflow) must check for \(Self.macosReleaseScript) before running it")
+        // The refusal must be actionable: it names the runbook section that
+        // says how to get an app for a tag that predates the script.
+        let afterGuard = workflow[guardStep.lowerBound...]
+        XCTAssertTrue(
+            afterGuard.contains("runbooks/release-rollback.md"),
+            "the refusal must point at \(Self.rollbackRunbook), like the script's own failure messages do")
+
+        // The runbook must scope the dispatch the same way: the remediation
+        // names the first release it can serve and sends older tags to
+        // Contain instead of a dispatch that cannot succeed.
+        let runbook = try repoText(Self.rollbackRunbook)
+        let bullet = try XCTUnwrap(
+            runbook.range(of: "- No macOS app zip"),
+            "\(Self.rollbackRunbook) no longer has a missing-macOS-zip remediation")
+        let rest = runbook[bullet.lowerBound...]
+        let end = rest.range(of: "\n- ")?.lowerBound ?? rest.endIndex
+        let remediation = String(rest[..<end])
+        XCTAssertTrue(
+            remediation.contains("v0.4.0"),
+            "the missing-zip remediation must say it serves releases from v0.4.0, the first whose tree carries \(Self.macosReleaseScript)")
+        XCTAssertTrue(
+            remediation.contains("[Contain](#contain)"),
+            "the missing-zip remediation must send pre-v0.4.0 tags to Contain's build-from-source path")
+    }
+
     /// The artifact check must catch the text that shipped before this test:
     /// "no published binary" while the MSI workflow attaches an installer.
     func testRollbackArtifactCheckRejectsANoPublishedBinaryClaim() throws {

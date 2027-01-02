@@ -1,0 +1,33 @@
+name: OSV lockfile scan
+
+# Scans every lockfile in this repository against the OSV database and
+# fails on a known-vulnerable dependency. Reusable gate from
+# hivecommons/hive, pinned by commit SHA — the rollout of
+# hivecommons/hive#29540; reference:
+# https://github.com/hivecommons/hive/blob/v6/src/docs/osv-lockfile-scan-gate.md
+#
+# This repository ships a Swift Package.swift with no resolved pins and no
+# supported lockfile, so the scan is the documented exit-128 "nothing to
+# scan" no-op: the job passes with a notice and starts covering this
+# repository automatically once a supported lockfile appears.
+on:
+  schedule:
+    - cron: '23 4 * * 1' # weekly, on the default branch
+  pull_request:
+    paths: # and on every lockfile change
+      - '**/package-lock.json'
+      - '**/go.sum'
+      - '**/yarn.lock'
+      - '**/pnpm-lock.yaml'
+      - '**/Cargo.lock'
+      - '**/poetry.lock'
+      - '**/Gemfile.lock'
+      - '**/requirements*.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  osv-lockfile-scan:
+    uses: hivecommons/hive/.github/workflows/osv-lockfile-scan.yml@18d3231fde40776283585d9ed66784d453e70467 # v6
+

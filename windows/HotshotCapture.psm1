@@ -307,8 +307,13 @@ function Add-HotshotDiagnosticLog {
     if (-not $path) { return }
     # HOTSHOT_LOG_MAX_BYTES overrides the default cap; an explicit -MaxBytes
     # argument wins, and a non-numeric value is ignored rather than breaking
-    # the call (a broken sink must never fail a capture).
-    if (-not $PSBoundParameters.ContainsKey('MaxBytes') -and $env:HOTSHOT_LOG_MAX_BYTES -match '^\d+$') {
+    # the call (a broken sink must never fail a capture). Zero is rejected
+    # like a non-numeric value and falls back to the default: a 0-byte cap
+    # does not bound the log, it empties it after every appended line
+    # (keep = Length - 0/2 leaves Substring(Length), the empty string), the
+    # same misconfiguration the Linux guard rejects as "not a positive
+    # integer" (#567, #525).
+    if (-not $PSBoundParameters.ContainsKey('MaxBytes') -and $env:HOTSHOT_LOG_MAX_BYTES -match '^\d+$' -and [int]$env:HOTSHOT_LOG_MAX_BYTES -gt 0) {
         $MaxBytes = [int]$env:HOTSHOT_LOG_MAX_BYTES
     }
     try {
@@ -543,11 +548,15 @@ function Invoke-HotshotInjection {
 
 # Ceiling (seconds) for every request the version commands make, so a
 # blocked network cannot hang the terminal. HOTSHOT_UPDATE_TIMEOUT overrides
-# it, mirroring the Linux port's variable of the same name.
+# it, mirroring the Linux port's variable of the same name. Zero is rejected
+# like a non-numeric value and falls back to the default: the callers use
+# 0 as their "unset" sentinel, so a zero here would survive as -TimeoutSec 0,
+# which PowerShell reads as an infinite timeout — the exact hang the
+# ceiling exists to prevent (#567).
 function Get-HotshotUpdateTimeout {
     [CmdletBinding()]
     param()
-    if ($env:HOTSHOT_UPDATE_TIMEOUT -match '^\d+$') { return [int]$env:HOTSHOT_UPDATE_TIMEOUT }
+    if ($env:HOTSHOT_UPDATE_TIMEOUT -match '^\d+$' -and [int]$env:HOTSHOT_UPDATE_TIMEOUT -gt 0) { return [int]$env:HOTSHOT_UPDATE_TIMEOUT }
     return 10
 }
 

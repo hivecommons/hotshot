@@ -732,6 +732,21 @@ Describe 'Add-HotshotDiagnosticLog' {
         Test-Path -LiteralPath $script:LogFile | Should -BeTrue
     }
 
+    It 'treats a zero HOTSHOT_LOG_MAX_BYTES like an invalid value instead of wiping the log' {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $script:LogFile) -Force | Out-Null
+        [System.IO.File]::WriteAllText($script:LogFile, '0123456789ABCDEFGH' + "`r`n")
+        $env:HOTSHOT_LOG_MAX_BYTES = '0'
+        Add-HotshotDiagnosticLog -Line 'IJK'
+
+        # A 0-byte cap must not reach the trim branch: with $MaxBytes = 0 the
+        # trim keeps Substring(Length), the empty string, so the log would be
+        # wiped after every appended line. Zero falls back to the 65536
+        # default, so both the pre-existing bytes and the new line survive.
+        $text = [System.IO.File]::ReadAllText($script:LogFile)
+        $text | Should -Match '0123456789ABCDEFGH'
+        $text | Should -Match 'IJK'
+    }
+
     It 'never throws when the sink cannot be created' {
         $blocker = Join-Path $TestDrive 'blocker.log'
         Set-Content -LiteralPath $blocker -Value 'a file, not a folder'
@@ -1195,6 +1210,18 @@ Describe 'Get-HotshotUpdateTimeout' {
             $env:HOTSHOT_UPDATE_TIMEOUT = '3'
             Get-HotshotUpdateTimeout | Should -Be 3
             $env:HOTSHOT_UPDATE_TIMEOUT = 'soon'
+            Get-HotshotUpdateTimeout | Should -Be 10
+        } finally {
+            Remove-Item Env:HOTSHOT_UPDATE_TIMEOUT -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'treats a zero HOTSHOT_UPDATE_TIMEOUT like an invalid value instead of an infinite ceiling' {
+        try {
+            # 0 must not reach Invoke-RestMethod / Invoke-WebRequest: their
+            # callers use 0 as the "unset" sentinel, and -TimeoutSec 0 means
+            # an infinite timeout there — the hang the ceiling prevents.
+            $env:HOTSHOT_UPDATE_TIMEOUT = '0'
             Get-HotshotUpdateTimeout | Should -Be 10
         } finally {
             Remove-Item Env:HOTSHOT_UPDATE_TIMEOUT -ErrorAction SilentlyContinue

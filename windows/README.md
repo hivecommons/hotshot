@@ -109,7 +109,9 @@ powershell -ExecutionPolicy Bypass -File .\hotshot-capture.ps1 -Update       # u
   version Windows recorded for the package (the one under Settings > Apps).
 - `-CheckUpdate` looks only when you run it: one short anonymous HTTPS
   request to this project's releases (ten seconds by default; override the
-  ceiling with the `HOTSHOT_UPDATE_TIMEOUT` environment variable), sending
+  ceiling with the `HOTSHOT_UPDATE_TIMEOUT` environment variable, which
+  must be a plain positive integer — `0` or a non-numeric value keeps the
+  default), sending
   nothing about you.
 - `-Update` does nothing when the installed copy is already current, and
   never moves backwards: a development copy, or one ahead of the latest
@@ -168,7 +170,9 @@ binding launch the script with a hidden window
 (its `stderr` is unreachable), every diagnostic and fatal line is also
 mirrored to a size-capped per-user log at
 `%LOCALAPPDATA%\Hotshot\capture.log` (override the location with
-`HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`), so a failed
+`HOTSHOT_LOG_FILE` and the cap with `HOTSHOT_LOG_MAX_BYTES`, which must be
+a positive integer byte count — `0` or a non-numeric value falls back to
+the 65536-byte default), so a failed
 capture can still be diagnosed after the fact. Set the
 `HOTSHOT_VERBOSE_LOGGING=1` environment variable before running
 `hotshot-capture.ps1` to include the redacted values for local debugging.
